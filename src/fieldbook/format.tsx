@@ -87,33 +87,43 @@ export function RichText({ text }: { text: string }) {
   const lines = text.split("\n");
   const blocks: ReactNode[] = [];
   let list: string[] = [];
+  let listKind: "ul" | "ol" | null = null;
   let listStart = 0;
 
   const flush = (key: number) => {
-    if (!list.length) return;
+    if (!list.length || !listKind) return;
+    const items = list.map((line, index) => <li key={`${key}-${index}`}>{inlineNodes(line, `${key}-${index}`)}</li>);
     blocks.push(
-      <ul key={`list-${key}`} className="my-2 list-disc space-y-1 pl-5">
-        {list.map((line, index) => (
-          <li key={`${key}-${index}`}>{inlineNodes(line, `${key}-${index}`)}</li>
-        ))}
-      </ul>,
+      listKind === "ol" ? (
+        <ol key={`list-${key}`} className="my-2 list-decimal space-y-1 pl-5">
+          {items}
+        </ol>
+      ) : (
+        <ul key={`list-${key}`} className="my-2 list-disc space-y-1 pl-5">
+          {items}
+        </ul>
+      ),
     );
     list = [];
+    listKind = null;
   };
 
   lines.forEach((line, index) => {
-    if (line.startsWith("- ")) {
+    const bullet = line.startsWith("- ");
+    const numbered = /^(\d{1,3})\. (.*)$/.exec(line);
+    if (bullet || numbered) {
+      const kind = bullet ? "ul" : "ol";
+      if (listKind && listKind !== kind) flush(listStart);
       if (!list.length) listStart = index;
-      list.push(line.slice(2));
+      listKind = kind;
+      list.push(bullet ? line.slice(2) : (numbered?.[2] ?? ""));
       return;
     }
     flush(listStart);
     if (line.startsWith("# ")) {
-      flush(listStart);
-      const text = line.slice(2);
       blocks.push(
         <h3 key={`h-${index}`} className="mt-3 text-xl font-semibold text-balance">
-          {inlineNodes(text, `h${index}`)}
+          {inlineNodes(line.slice(2), `h${index}`)}
         </h3>,
       );
       return;
@@ -133,7 +143,8 @@ export function RichText({ text }: { text: string }) {
 }
 
 export function wrapSelection(value: string, start: number, end: number): { next: string; from: number; to: number } {
-  const selected = value.slice(start, end) || "text";
+  const selected = value.slice(start, end);
+  if (!selected) return { next: value, from: start, to: end };
   const next = `${value.slice(0, start)}**${selected}**${value.slice(end)}`;
   return { next, from: start + 2, to: start + 2 + selected.length };
 }
@@ -148,7 +159,7 @@ export function toggleList(value: string, start: number, end: number): { next: s
   const nextLines = lines.map((line) => {
     if (!line) return line;
     if (listed) return line.startsWith("- ") ? line.slice(2) : line;
-    return line.startsWith("- ") ? line : `- ${line}`;
+    return line.startsWith("- ") ? line : `- ${line.replace(/^\d{1,3}\. /, "").replace(/^# /, "")}`;
   });
   const nextBlock = nextLines.join("\n");
   return {
@@ -166,9 +177,9 @@ export function toggleHeading(value: string, start: number, end: number): { next
   const lines = block.split("\n");
   const headed = lines.every((line) => line.startsWith("# ") || line.length === 0);
   const nextLines = lines.map((line) => {
-    if (!line) return line;
+    if (!line) return headed ? line : "# ";
     if (headed) return line.startsWith("# ") ? line.slice(2) : line;
-    return line.startsWith("# ") ? line : `# ${line.replace(/^- /, "")}`;
+    return line.startsWith("# ") ? line : `# ${line.replace(/^- /, "").replace(/^\d{1,3}\. /, "")}`;
   });
   const nextBlock = nextLines.join("\n");
   return {
@@ -189,12 +200,7 @@ export function formatToday(now = new Date()): string {
 }
 
 export function shareText(title: string, body: string, note: Note, attachments: Attachment[]): string {
-  const lines = [title.trim() || "Untitled", "", body.trim() || "(no body)", ""];
-  if (note.checklist.value.length) {
-    lines.push("Checklist:");
-    for (const item of note.checklist.value) lines.push(`${item.done ? "[x]" : "[ ]"} ${item.text}`);
-    lines.push("");
-  }
+  const lines = [title.trim() || "Untitled", "", plainNoteText(body) || "(no body)", ""];
   if (note.tag.value.trim()) lines.push(`Tag: ${note.tag.value.trim()}`, "");
   const rows = attachments.filter((row) => row.noteId === note.id);
   for (const row of rows) {
@@ -220,18 +226,27 @@ export function isHttpUrl(value: string): boolean {
   }
 }
 
+export function plainNoteText(value: string): string {
+  return value
+    .replace(/^\s*#\s+/gm, "")
+    .replace(/^\s*-\s+/gm, "")
+    .replace(/^\s*\d{1,3}\.\s+/gm, "")
+    .replace(/\*\*/g, "")
+    .trim();
+}
+
 export function firstLine(value: string, max = 80): string {
-  const line = value.split("\n").map((part) => part.trim()).find(Boolean) ?? "";
+  const line = plainNoteText(value).split("\n").map((part) => part.trim()).find(Boolean) ?? "";
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 export function previewField(field: string, value: unknown): string {
   if (field === "checklist" && Array.isArray(value)) {
-    if (!value.length) return "Empty checklist";
+    if (!value.length) return "Empty list";
     return value
       .map((item) => {
-        const row = item as { done?: boolean; text?: string };
-        return `${row.done ? "[x]" : "[ ]"} ${row.text ?? ""}`;
+        const row = item as { text?: string };
+        return row.text ?? "";
       })
       .join("\n");
   }
@@ -245,4 +260,162 @@ export function previewField(field: string, value: unknown): string {
 export function fieldLabel(field: string): string {
   if (field === "deletedAt") return "Deleted";
   return field.charAt(0).toUpperCase() + field.slice(1);
+}
+
+export type LineKind = "p" | "h" | "ul" | "ol";
+export type NoteLine = { kind: LineKind; text: string };
+
+export function foldChecklist(body: string, items: { text: string }[]): string {
+  const lines = items.map((item) => `- ${item.text}`);
+  if (!lines.length) return body;
+  if (!body.trim()) return lines.join("\n");
+  const chunk = lines.join("\n");
+  if (body.includes(chunk)) return body;
+  return `${body.replace(/\s*$/, "")}\n${chunk}`;
+}
+
+export function parseBlocks(value: string): NoteLine[] {
+  const source = value.length ? value.split("\n") : [""];
+  return source.map((line) => {
+    if (line.startsWith("# ")) return { kind: "h", text: line.slice(2) };
+    if (line.startsWith("- ")) return { kind: "ul", text: line.slice(2) };
+    const numbered = /^(\d{1,3})\. (.*)$/.exec(line);
+    if (numbered) return { kind: "ol", text: numbered[2] ?? "" };
+    return { kind: "p", text: line };
+  });
+}
+
+export function serializeBlocks(lines: NoteLine[]): string {
+  let count = 0;
+  return lines
+    .map((line) => {
+      if (line.kind === "h") {
+        count = 0;
+        return `# ${line.text}`;
+      }
+      if (line.kind === "ul") {
+        count = 0;
+        return `- ${line.text}`;
+      }
+      if (line.kind === "ol") {
+        count += 1;
+        return `${count}. ${line.text}`;
+      }
+      count = 0;
+      return line.text;
+    })
+    .join("\n");
+}
+
+export function visibleInline(text: string): string {
+  return text.replace(/\*\*/g, "");
+}
+
+export function splitInline(text: string, visibleOffset: number): [string, string] {
+  let visible = 0;
+  let index = 0;
+  let bold = false;
+  const target = Math.max(0, visibleOffset);
+  while (index < text.length && visible < target) {
+    if (text.startsWith("**", index)) {
+      bold = !bold;
+      index += 2;
+      continue;
+    }
+    index += 1;
+    visible += 1;
+  }
+  let left = text.slice(0, index);
+  let right = text.slice(index);
+  if (bold) {
+    left += "**";
+    right = `**${right}`;
+  }
+  return [left, right];
+}
+
+export function insertInline(text: string, visibleOffset: number, extra: string): string {
+  const [left, right] = splitInline(text, visibleOffset);
+  return `${left}${extra}${right}`;
+}
+
+function linePrefixLength(line: string): number {
+  if (line.startsWith("# ") || line.startsWith("- ")) return 2;
+  const numbered = /^(\d{1,3})\. /.exec(line);
+  return numbered ? numbered[0].length : 0;
+}
+
+function markdownToVisible(text: string, mdIndex: number): number {
+  let visible = 0;
+  let index = 0;
+  const end = Math.min(Math.max(0, mdIndex), text.length);
+  while (index < end) {
+    if (text.startsWith("**", index)) {
+      index += 2;
+      continue;
+    }
+    index += 1;
+    visible += 1;
+  }
+  return visible;
+}
+
+export function bodyRange(value: string, start: number, end: number): { line: number; start: number; end: number } {
+  const lines = value.split("\n");
+  let pos = 0;
+  const map = (offset: number) => {
+    for (let index = 0; index < lines.length; index += 1) {
+      const line = lines[index] ?? "";
+      const lineEnd = pos + line.length;
+      if (offset <= lineEnd || index === lines.length - 1) {
+        const prefix = linePrefixLength(line);
+        const within = Math.max(0, Math.min(offset, lineEnd) - pos);
+        return { line: index, caret: markdownToVisible(line.slice(prefix), Math.max(0, within - prefix)) };
+      }
+      pos = lineEnd + 1;
+    }
+    return { line: 0, caret: 0 };
+  };
+  const from = map(start);
+  pos = 0;
+  const to = map(end);
+  if (from.line !== to.line) return { line: from.line, start: from.caret, end: from.caret };
+  return { line: from.line, start: Math.min(from.caret, to.caret), end: Math.max(from.caret, to.caret) };
+}
+
+export function escapeInline(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+export function inlineHtml(text: string): string {
+  const parts = escapeInline(text).split("**");
+  return parts.map((part, index) => (index % 2 === 1 ? `<strong>${part}</strong>` : part)).join("");
+}
+
+export function inlineText(root: HTMLElement): string {
+  let out = "";
+  let bold = "";
+  const flush = () => {
+    if (!bold) return;
+    out += `**${bold}**`;
+    bold = "";
+  };
+  const walk = (node: Node, isBold: boolean) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = (node.textContent ?? "").replace(/\u200b/g, "").replace(/\n/g, "");
+      if (!text) return;
+      if (isBold) bold += text;
+      else {
+        flush();
+        out += text;
+      }
+      return;
+    }
+    if (!(node instanceof HTMLElement) || node.tagName === "BR") return;
+    const nextBold = isBold || node.tagName === "STRONG" || node.tagName === "B";
+    node.childNodes.forEach((child) => walk(child, nextBold));
+  };
+  root.childNodes.forEach((node) => walk(node, false));
+  flush();
+  return out;
 }

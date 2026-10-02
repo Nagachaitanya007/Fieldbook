@@ -2,7 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { Ellipsis, Inbox, Mic, Plus, Search, Settings, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db } from "@/fieldbook/db";
-import { firstLine } from "@/fieldbook/format";
+import { firstLine, plainNoteText } from "@/fieldbook/format";
 import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment, KindFilter, Note } from "@/fieldbook/types";
@@ -20,10 +20,7 @@ function cardTitle(note: Note): string {
 
 function cardBody(note: Note): string {
   const title = note.title.value.trim();
-  const body = note.body.value
-    .replace(/^\s*#\s+/gm, "")
-    .replace(/\*\*/g, "")
-    .trim();
+  const body = plainNoteText(note.body.value);
   if (!body) return "";
   if (!title) {
     const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -71,7 +68,7 @@ function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[]
     <Link
       to="/note/$noteId"
       params={{ noteId: note.id }}
-      className="mb-3 block break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-shadow duration-150 hover:shadow-lift"
+      className="board-card mb-3 block break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-[box-shadow] duration-150 hover:shadow-lift"
     >
       {photo?.blobId ? <Cover blobId={photo.blobId} rotation={photo.rotation} /> : null}
       <div className="p-3.5">

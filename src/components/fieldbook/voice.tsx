@@ -9,10 +9,12 @@ type Props = {
   label: string;
   hint?: string;
   compact?: boolean;
+  chip?: boolean;
+  tile?: boolean;
   onClip: (blob: Blob, transcript: string, mime: string) => void | Promise<void>;
 };
 
-export function VoiceHold({ label, hint, compact = false, onClip }: Props) {
+export function VoiceHold({ label, hint, compact = false, chip = false, tile = false, onClip }: Props) {
   const setBanner = useFieldbook((state) => state.setBanner);
   const [live, setLive] = useState("");
   const [recording, setRecording] = useState(false);
@@ -84,6 +86,46 @@ export function VoiceHold({ label, hint, compact = false, onClip }: Props) {
   function stop() {
     stopRequested.current = true;
     if (recorder.current) void finish();
+  }
+
+  if (tile) {
+    return (
+      <button
+        type="button"
+        className={clsx("tool-tile", recording && "bg-accent text-accent-fg")}
+        aria-pressed={recording}
+        aria-label={recording ? "Listening" : "Hold to talk"}
+        onPointerDown={(event) => void start(event)}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {recording ? <span className="listen-chip fixed inset-x-4 z-30 rounded-full bg-card px-4 py-2 text-center text-sm text-ink shadow-float">{live || "Listening…"}</span> : null}
+        <Mic className="size-5" aria-hidden="true" />
+        {recording ? "Listening" : label}
+      </button>
+    );
+  }
+
+  if (chip) {
+    return (
+      <div className="inline-flex max-w-full flex-col">
+        <button
+          type="button"
+          className={clsx("add-chip", recording && "bg-accent text-accent-fg")}
+          aria-pressed={recording}
+          aria-label={recording ? "Listening" : label}
+          onPointerDown={(event) => void start(event)}
+          onPointerUp={stop}
+          onPointerCancel={stop}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <Mic className="size-4" aria-hidden="true" />
+          {recording ? "Listening…" : "Hold to talk"}
+        </button>
+        {recording ? <p className="mt-2 text-sm text-pretty">{live || "Release to keep the clip."}</p> : null}
+      </div>
+    );
   }
 
   if (compact) {

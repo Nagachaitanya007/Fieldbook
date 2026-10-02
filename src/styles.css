@@ -81,23 +81,97 @@
   aspect-ratio: 4 / 3;
 }
 
+.board-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 140px;
+}
+
+.note-line {
+  min-height: 1.75rem;
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  font-size: 1.125rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note-line:empty::before,
+.note-line:has(> br:only-child)::before {
+  content: attr(data-placeholder);
+  color: var(--color-muted);
+}
+
+.note-h {
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.note-line strong {
+  font-weight: 600;
+}
+
+.add-chip {
+  display: inline-flex;
+  min-height: 2.75rem;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 999px;
+  background: var(--color-sunken);
+  padding-inline: 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.tool-tile {
+  display: flex;
+  min-height: 3.5rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+  border-radius: var(--radius-md);
+  background: var(--color-sunken);
+  padding: 0.375rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--color-ink);
+}
+
+.tool-tile:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.note-dock {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-inline: -1rem;
+  border-top: 1px solid var(--color-line);
+  background: var(--color-sheet);
+  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 40rem) {
+  .note-dock {
+    margin-inline: -2rem;
+    padding-inline: 2rem;
+  }
+}
+
 .editor-pad {
-  padding-bottom: calc(6.25rem + env(safe-area-inset-bottom));
-}
-
-.dock {
-  padding-top: 0.25rem;
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.dock button {
-  width: 2.5rem;
-  height: 2.5rem;
-  flex: 0 0 auto;
+  padding-bottom: calc(1.5rem + env(safe-area-inset-bottom));
 }
 
 .listen-chip {
-  bottom: calc(6.5rem + env(safe-area-inset-bottom));
+  top: 4.25rem;
 }
 
 .fab {

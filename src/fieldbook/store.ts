@@ -106,13 +106,22 @@ function historyBlank(field: (typeof HISTORY_FIELDS)[number], value: FieldSnap["
   return !String(value).trim();
 }
 
+const historySeen = new Map<string, number>();
+
 async function rememberHistory(before: Note, after: Note, now: number) {
-  const existing = await db.historyFor(before.id);
+  let existing: FieldSnap[] | null = null;
   for (const field of HISTORY_FIELDS) {
     if (valuesEqual(before[field].value, after[field].value)) continue;
     if (historyBlank(field, before[field].value)) continue;
+    const key = `${before.id}:${field}`;
+    const seen = historySeen.get(key);
+    if (seen && now - seen < HISTORY_GAP_MS) continue;
+    existing ??= await db.historyFor(before.id);
     const recent = existing.filter((row) => row.field === field).sort((a, b) => b.at - a.at)[0];
-    if (recent && now - recent.at < HISTORY_GAP_MS) continue;
+    if (recent && now - recent.at < HISTORY_GAP_MS) {
+      historySeen.set(key, recent.at);
+      continue;
+    }
     const row: FieldSnap = {
       id: crypto.randomUUID(),
       noteId: before.id,
@@ -121,7 +130,9 @@ async function rememberHistory(before: Note, after: Note, now: number) {
       at: now,
     };
     await db.putHistory(row);
+    historySeen.set(key, now);
     const mine = [row, ...existing.filter((item) => item.field === field)].sort((a, b) => b.at - a.at);
+    existing = [row, ...existing];
     await Promise.all(mine.slice(HISTORY_KEEP).map((extra) => db.deleteHistory(extra.id)));
   }
 }
@@ -248,11 +259,19 @@ export const useFieldbook = create<State>((set, get) => ({
   },
 
   touchOpened: async (id) => {
+    const opened = Date.now();
     const current = get().notes.find((note) => note.id === id);
     if (!current) return;
-    const note = { ...current, lastOpenedAt: Date.now() };
-    await db.putNote(note);
-    set({ notes: replaceNote(get().notes, note) });
+    await db.putNote({ ...current, lastOpenedAt: opened });
+    const latest = get().notes.find((note) => note.id === id);
+    if (!latest) return;
+    const merged = { ...latest, lastOpenedAt: opened };
+    if (latest.updatedAt !== current.updatedAt || latest.body.value !== current.body.value || latest.title.value !== current.title.value) {
+      await db.putNote(merged);
+    }
+    const finalNote = get().notes.find((note) => note.id === id);
+    if (!finalNote) return;
+    set({ notes: replaceNote(get().notes, { ...finalNote, lastOpenedAt: opened }) });
   },
 
   softDelete: async (ids) => {

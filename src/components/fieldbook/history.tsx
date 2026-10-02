@@ -2,22 +2,21 @@ import { useEffect, useState } from "react";
 import { db } from "@/fieldbook/db";
 import { previewField } from "@/fieldbook/format";
 import { useFieldbook } from "@/fieldbook/store";
-import { bumpField, type FieldSnap, type Note } from "@/fieldbook/types";
+import { bumpField, type FieldSnap } from "@/fieldbook/types";
 
-export function FieldHistory({ note }: { note: Note }) {
-  const notes = useFieldbook((state) => state.notes);
+export function FieldHistory({ noteId }: { noteId: string }) {
   const patchNote = useFieldbook((state) => state.patchNote);
   const [rows, setRows] = useState<FieldSnap[]>([]);
 
   useEffect(() => {
     let dead = false;
-    void db.historyFor(note.id).then((next) => {
+    void db.historyFor(noteId).then((next) => {
       if (!dead) setRows(next.sort((a, b) => b.at - a.at));
     });
     return () => {
       dead = true;
     };
-  }, [note.id, notes]);
+  }, [noteId]);
 
   if (!rows.length) return null;
 
@@ -37,17 +36,19 @@ export function FieldHistory({ note }: { note: Note }) {
               type="button"
               className="mt-2 inline-flex min-h-11 items-center font-medium"
               onClick={() => {
+                const note = useFieldbook.getState().notes.find((item) => item.id === noteId);
+                if (!note) return;
                 const current = note[row.field].value;
                 void db
                   .putHistory({
                     id: crypto.randomUUID(),
-                    noteId: note.id,
+                    noteId,
                     field: row.field,
                     value: structuredClone(current) as FieldSnap["value"],
                     at: Date.now(),
                   })
                   .then(() =>
-                    patchNote(note.id, (target, now) => {
+                    patchNote(noteId, (target, now) => {
                       if (row.field === "title" && typeof row.value === "string") {
                         target.title = bumpField(target.title, row.value, now);
                       } else if (row.field === "body" && typeof row.value === "string") {
@@ -56,7 +57,9 @@ export function FieldHistory({ note }: { note: Note }) {
                         target.checklist = bumpField(target.checklist, row.value, now);
                       }
                     }),
-                  );
+                  )
+                  .then(() => db.historyFor(noteId))
+                  .then((next) => setRows(next.sort((a, b) => b.at - a.at)));
               }}
             >
               Restore
