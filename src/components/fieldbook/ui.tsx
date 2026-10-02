@@ -1,0 +1,84 @@
+import { clsx } from "clsx";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { useEffect, useState } from "react";
+
+export const fieldClass =
+  "min-h-12 w-full rounded-md border border-line bg-card px-3 text-base text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+export const iconBtn =
+  "grid size-12 shrink-0 place-items-center rounded-md text-ink hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: "primary" | "quiet" | "ghost" | "danger";
+};
+
+export function Button({ variant = "quiet", className, type = "button", ...props }: ButtonProps) {
+  return (
+    <button
+      type={type}
+      className={clsx(
+        "inline-flex min-h-12 items-center justify-center gap-2 rounded-md px-4 text-base font-medium transition-[transform,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98] disabled:opacity-50",
+        variant === "primary" && "bg-accent text-accent-fg",
+        variant === "quiet" && "border border-line bg-card text-ink",
+        variant === "ghost" && "bg-transparent text-ink",
+        variant === "danger" && "border border-line bg-card text-danger",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+export function Modal({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-ink/40 p-3 sm:items-center" role="presentation" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-line bg-card p-4 sm:p-5"
+        onMouseDown={(event) => event.stopPropagation()}
+      >
+        <h2 className="font-serif text-2xl text-balance">{title}</h2>
+        <div className="mt-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function EmptyCopy({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="px-4 py-10">
+      <p className="font-serif text-2xl text-balance">{title}</p>
+      <p className="mt-2 max-w-sm text-pretty text-muted">{body}</p>
+    </div>
+  );
+}
+
+export function useWide(): boolean {
+  const [wide, setWide] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1280px)");
+    const apply = () => setWide(query.matches);
+    apply();
+    query.addEventListener("change", apply);
+    return () => query.removeEventListener("change", apply);
+  }, []);
+  return wide;
+}
