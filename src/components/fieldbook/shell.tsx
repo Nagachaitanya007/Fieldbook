@@ -1,10 +1,6 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Inbox, Plus, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { LockScreen } from "@/components/fieldbook/lock";
-import { NoteBrowser } from "@/components/fieldbook/note-list";
-import { Sidebar } from "@/components/fieldbook/sidebar";
-import { useWide } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
 
 export function AppShell() {
@@ -15,12 +11,11 @@ export function AppShell() {
   const banner = useFieldbook((state) => state.banner);
   const setBanner = useFieldbook((state) => state.setBanner);
   const conflicts = useFieldbook((state) => state.conflicts);
-  const inboxCount = useFieldbook((state) => state.notes.filter((note) => note.inbox && note.deletedAt.value == null).length);
+  const openNoteId = useFieldbook((state) => state.openNoteId);
   const path = useRouterState({ select: (state) => state.location.pathname });
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const wide = useWide();
   const [dragging, setDragging] = useState(false);
 
   useEffect(() => {
@@ -35,7 +30,7 @@ export function AppShell() {
 
     function typingTarget(target: EventTarget | null): boolean {
       if (!(target instanceof HTMLElement)) return false;
-      return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable;
+      return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable;
     }
 
     async function openIfNeeded(id: string | null) {
@@ -78,11 +73,14 @@ export function AppShell() {
       if (event.key === "/") {
         event.preventDefault();
         useFieldbook.getState().requestSearchFocus();
-        if (path !== "/") void navigateRef.current({ to: "/" });
+        if (path !== "/" && !path.startsWith("/note/")) void navigateRef.current({ to: "/" });
       }
       if (event.key.toLowerCase() === "n") {
         event.preventDefault();
-        void navigateRef.current({ to: "/new" });
+        void useFieldbook.getState().createNote("").then((note) => {
+          useFieldbook.getState().armBodyFocus(note.id);
+          void navigateRef.current({ to: "/note/$noteId", params: { noteId: note.id } });
+        });
       }
     }
 
@@ -100,8 +98,6 @@ export function AppShell() {
 
   if (pinSet && !unlocked) return <LockScreen />;
 
-  const showList = path === "/" || path.startsWith("/note/");
-
   return (
     <div className="min-h-dvh bg-paper text-ink">
       {conflicts.length ? (
@@ -117,42 +113,12 @@ export function AppShell() {
           </button>
         </div>
       ) : null}
-      <div className="mx-auto flex w-full max-w-7xl items-start">
-        <Sidebar />
-        {wide && showList ? (
-          <div className="sticky top-0 hidden h-dvh w-80 shrink-0 overflow-y-auto border-r border-line xl:block">
-            <NoteBrowser />
-          </div>
-        ) : null}
-        <main className="pad-nav min-w-0 flex-1">
-          <Outlet />
-        </main>
+      <div className="min-h-dvh">
+        <Outlet />
       </div>
-      <nav className="dock fixed inset-x-0 bottom-0 z-20 border-t border-line bg-paper lg:hidden" aria-label="Primary">
-        <div className="mx-auto grid max-w-lg grid-cols-3">
-          <Link
-            to="/"
-            className="flex min-h-16 flex-col items-center justify-center gap-1 text-sm font-medium"
-            aria-label="Search"
-            onClick={() => useFieldbook.getState().requestSearchFocus()}
-          >
-            <Search aria-hidden="true" />
-            Search
-          </Link>
-          <Link to="/new" className="flex min-h-16 flex-col items-center justify-center gap-1 text-sm font-medium" aria-label="New note">
-            <Plus aria-hidden="true" />
-            New
-          </Link>
-          <Link to="/inbox" className="relative flex min-h-16 flex-col items-center justify-center gap-1 text-sm font-medium" aria-label="Inbox">
-            <Inbox aria-hidden="true" />
-            Inbox
-            {inboxCount > 0 ? <span className="absolute right-6 top-1 tabular-nums text-xs">{inboxCount}</span> : null}
-          </Link>
-        </div>
-      </nav>
       {dragging ? (
         <div className="pointer-events-none fixed inset-4 z-30 grid place-items-center rounded-xl border border-line bg-paper">
-          <p className="px-6 text-center font-serif text-3xl text-balance">Drop a photo, file, or clip</p>
+          <p className="px-6 text-center text-lg">{openNoteId ? "Drop to attach it to this note" : "Drop to keep the capture"}</p>
         </div>
       ) : null}
     </div>

@@ -72,6 +72,14 @@ export type Conflict = {
   createdAt: number;
 };
 
+export type FieldSnap = {
+  id: string;
+  noteId: string;
+  field: "title" | "body" | "checklist";
+  value: string | ChecklistItem[];
+  at: number;
+};
+
 export type PinRecord = {
   salt: string;
   hash: string;

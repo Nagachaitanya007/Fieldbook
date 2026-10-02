@@ -1,7 +1,6 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { createFileRoute } from "@tanstack/react-router";
 import { ConflictCards } from "@/components/fieldbook/conflicts";
-import { EmptyCopy, iconBtn } from "@/components/fieldbook/ui";
+import { BackLink, EmptyCopy } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
 
 export const Route = createFileRoute("/_app/conflicts")({
@@ -13,10 +12,8 @@ function ConflictsPage() {
   return (
     <main className="px-4 py-4">
       <header className="flex items-center gap-2">
-        <Link to="/" aria-label="Back" className={iconBtn}>
-          <ArrowLeft />
-        </Link>
-        <h1 className="font-serif text-3xl">Choose a copy</h1>
+        <BackLink />
+        <h1 className="text-2xl font-semibold">Choose a copy</h1>
       </header>
       <p className="mt-3 max-w-xl text-pretty text-muted">
         If the same note field changes in two places, Fieldbook keeps both and waits. It never overwrites one with the other.

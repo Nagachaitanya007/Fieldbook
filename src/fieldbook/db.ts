@@ -1,7 +1,7 @@
-import type { Attachment, Conflict, Note, PinRecord } from "./types";
+import type { Attachment, Conflict, FieldSnap, Note, PinRecord } from "./types";
 
 const DB_NAME = "fieldbook";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 type MetaRow =
   | { key: "pin"; salt: string; hash: string }
@@ -46,6 +46,10 @@ function openDb(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains("meta")) {
         db.createObjectStore("meta", { keyPath: "key" });
+      }
+      if (!db.objectStoreNames.contains("history")) {
+        const store = db.createObjectStore("history", { keyPath: "id" });
+        store.createIndex("byNote", "noteId", { unique: false });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -111,6 +115,21 @@ export const db = {
   },
   putMeta: (row: MetaRow) => putRow("meta", row),
   deleteMeta: (key: MetaRow["key"]) => deleteRow("meta", key),
+  putHistory: (row: FieldSnap) => putRow("history", row),
+  deleteHistory: (id: string) => deleteRow("history", id),
+  async historyFor(noteId: string): Promise<FieldSnap[]> {
+    const database = await openDb();
+    const tx = database.transaction("history", "readonly");
+    const rows = await request(
+      tx.objectStore("history").index("byNote").getAll(noteId) as IDBRequest<FieldSnap[]>,
+    );
+    await transactionDone(tx);
+    return rows;
+  },
+  async deleteHistoryFor(noteId: string): Promise<void> {
+    const rows = await this.historyFor(noteId);
+    await Promise.all(rows.map((row) => deleteRow("history", row.id)));
+  },
 };
 
 export type { PinRecord };

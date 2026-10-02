@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppConflictsRouteImport } from './routes/_app/conflicts'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
@@ -18,9 +19,15 @@ import { Route as AppSettingsRouteImport } from './routes/_app/settings'
 import { Route as AppTagsRouteImport } from './routes/_app/tags'
 import { Route as AppTrashRouteImport } from './routes/_app/trash'
 import { Route as AppNoteNoteIdRouteImport } from './routes/_app/note.$noteId'
+import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AppIndexRoute = AppIndexRouteImport.update({
@@ -63,9 +70,15 @@ const AppNoteNoteIdRoute = AppNoteNoteIdRouteImport.update({
   path: '/note/$noteId',
   getParentRoute: () => AppRoute,
 } as any)
+const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
+  id: '/api/auth/$',
+  path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/login': typeof LoginRoute
   '/conflicts': typeof AppConflictsRoute
   '/inbox': typeof AppInboxRoute
   '/new': typeof AppNewRoute
@@ -73,8 +86,10 @@ export interface FileRoutesByFullPath {
   '/tags': typeof AppTagsRoute
   '/trash': typeof AppTrashRoute
   '/note/$noteId': typeof AppNoteNoteIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesByTo {
+  '/login': typeof LoginRoute
   '/conflicts': typeof AppConflictsRoute
   '/inbox': typeof AppInboxRoute
   '/new': typeof AppNewRoute
@@ -83,10 +98,12 @@ export interface FileRoutesByTo {
   '/trash': typeof AppTrashRoute
   '/': typeof AppIndexRoute
   '/note/$noteId': typeof AppNoteNoteIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/login': typeof LoginRoute
   '/_app/conflicts': typeof AppConflictsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/new': typeof AppNewRoute
@@ -95,11 +112,13 @@ export interface FileRoutesById {
   '/_app/trash': typeof AppTrashRoute
   '/_app/': typeof AppIndexRoute
   '/_app/note/$noteId': typeof AppNoteNoteIdRoute
+  '/api/auth/$': typeof ApiAuthSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/login'
     | '/conflicts'
     | '/inbox'
     | '/new'
@@ -107,8 +126,10 @@ export interface FileRouteTypes {
     | '/tags'
     | '/trash'
     | '/note/$noteId'
+    | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/login'
     | '/conflicts'
     | '/inbox'
     | '/new'
@@ -117,9 +138,11 @@ export interface FileRouteTypes {
     | '/trash'
     | '/'
     | '/note/$noteId'
+    | '/api/auth/$'
   id:
     | '__root__'
     | '/_app'
+    | '/login'
     | '/_app/conflicts'
     | '/_app/inbox'
     | '/_app/new'
@@ -128,10 +151,13 @@ export interface FileRouteTypes {
     | '/_app/trash'
     | '/_app/'
     | '/_app/note/$noteId'
+    | '/api/auth/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  LoginRoute: typeof LoginRoute
+  ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -141,6 +167,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app/': {
@@ -199,6 +232,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppNoteNoteIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/api/auth/$': {
+      id: '/api/auth/$'
+      path: '/api/auth/$'
+      fullPath: '/api/auth/$'
+      preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -228,6 +268,8 @@ const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  LoginRoute: LoginRoute,
+  ApiAuthSplatRoute: ApiAuthSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

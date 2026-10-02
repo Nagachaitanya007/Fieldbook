@@ -1,13 +1,11 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { formatDistanceToNow } from "date-fns";
-import { Check, FileText, Image, Inbox, Mic, Pin, Settings, Trash2, Video } from "lucide-react";
+import { Ellipsis, Inbox, Mic, Plus, Search, Settings, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { displayTitle, firstLine } from "@/fieldbook/format";
-import { attachmentsFor, filterNotes, snippet, sortHome, tagCounts } from "@/fieldbook/search";
+import { db } from "@/fieldbook/db";
+import { firstLine } from "@/fieldbook/format";
+import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
-import type { KindFilter, Note } from "@/fieldbook/types";
-import { Button, EmptyCopy, Modal, fieldClass } from "./ui";
-import { VoiceHold } from "./voice";
+import type { Attachment, KindFilter, Note } from "@/fieldbook/types";
 
 const KINDS: { id: KindFilter; label: string }[] = [
   { id: "voice", label: "Voice" },
@@ -16,67 +14,79 @@ const KINDS: { id: KindFilter; label: string }[] = [
   { id: "file", label: "File" },
 ];
 
-function KindIcon({ noteId }: { noteId: string }) {
-  const attachments = useFieldbook((state) => state.attachments);
-  const rows = attachmentsFor(attachments, noteId);
+function cardTitle(note: Note): string {
+  return note.title.value.trim() || firstLine(note.body.value, 80) || "Untitled";
+}
+
+function cardBody(note: Note): string {
+  const title = note.title.value.trim();
+  const body = note.body.value
+    .replace(/^\s*#\s+/gm, "")
+    .replace(/\*\*/g, "")
+    .trim();
+  if (!body) return "";
+  if (!title) {
+    const lines = body.split("\n").map((line) => line.trim()).filter(Boolean);
+    return lines.slice(1).join("\n");
+  }
+  return body;
+}
+
+function cardDate(ts: number): string {
+  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function Cover({ blobId, rotation }: { blobId: string; rotation: number }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let dead = false;
+    let current = "";
+    void db.getBlob(blobId).then((blob) => {
+      if (!blob || dead) return;
+      current = URL.createObjectURL(blob);
+      setUrl(current);
+    });
+    return () => {
+      dead = true;
+      if (current) URL.revokeObjectURL(current);
+    };
+  }, [blobId]);
+  if (!url) return null;
   return (
-    <span className="inline-flex items-center gap-1 text-muted">
-      {rows.some((row) => row.kind === "voice") ? <Mic className="size-4" aria-label="Has voice" /> : null}
-      {rows.some((row) => row.kind === "photo") ? <Image className="size-4" aria-label="Has photo" /> : null}
-      {rows.some((row) => row.kind === "video") ? <Video className="size-4" aria-label="Has video" /> : null}
-      {rows.some((row) => row.kind === "file") ? <FileText className="size-4" aria-label="Has file" /> : null}
-    </span>
+    <img
+      src={url}
+      alt=""
+      className="cover w-full object-cover"
+      style={rotation ? { transform: `rotate(${rotation}deg)` } : undefined}
+    />
   );
 }
 
-export function NoteRows({ notes, query }: { notes: Note[]; query: string }) {
-  const attachments = useFieldbook((state) => state.attachments);
-  const selected = useFieldbook((state) => state.selected);
-  const toggleSelected = useFieldbook((state) => state.toggleSelected);
-  if (!notes.length) return null;
+function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[] }) {
+  const rows = attachments.filter((row) => row.noteId === note.id);
+  const photo = rows.find((row) => row.kind === "photo" && row.blobId);
+  const voice = rows.some((row) => row.kind === "voice");
+  const body = cardBody(note);
   return (
-    <ul>
-      {notes.map((note) => {
-        const rows = attachmentsFor(attachments, note.id);
-        const on = selected.includes(note.id);
-        return (
-          <li key={note.id} className="flex items-stretch border-b border-line">
-            <button
-              type="button"
-              className="hidden w-12 shrink-0 place-items-center lg:grid"
-              aria-pressed={on}
-              aria-label={on ? "Deselect note" : "Select note"}
-              onClick={() => toggleSelected(note.id)}
-            >
-              <span className={`grid size-5 place-items-center rounded-sm border ${on ? "border-accent bg-accent text-accent-fg" : "border-line"}`}>
-                {on ? <Check className="size-3.5" /> : null}
-              </span>
-            </button>
-            <Link
-              to="/note/$noteId"
-              params={{ noteId: note.id }}
-              className="flex min-h-16 min-w-0 flex-1 flex-col justify-center py-3 pr-4"
-            >
-              <span className="flex items-center gap-2">
-                {note.pinned.value ? <Pin className="size-4 shrink-0" aria-label="Pinned" /> : null}
-                <span className="truncate font-medium">{displayTitle(note)}</span>
-              </span>
-              <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-                {note.tag.value ? <span>{note.tag.value}</span> : null}
-                {note.inbox ? <span>Inbox</span> : null}
-                <span className="tabular-nums">{formatDistanceToNow(note.lastOpenedAt ?? note.updatedAt, { addSuffix: true })}</span>
-                <KindIcon noteId={note.id} />
-              </span>
-              {snippet(note, rows, query) ? <span className="mt-1 line-clamp-2 text-sm text-pretty text-muted">{snippet(note, rows, query)}</span> : null}
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
+    <Link
+      to="/note/$noteId"
+      params={{ noteId: note.id }}
+      className="mb-3 block break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-shadow duration-150 hover:shadow-lift"
+    >
+      {photo?.blobId ? <Cover blobId={photo.blobId} rotation={photo.rotation} /> : null}
+      <div className="p-3.5">
+        <p className="line-clamp-3 text-base leading-snug font-semibold text-ink">{cardTitle(note)}</p>
+        {body ? <p className="mt-1.5 line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap text-muted">{body}</p> : null}
+        <p className="mt-3 flex items-center gap-1.5 text-sm text-muted">
+          {voice ? <Mic className="size-3.5" aria-label="Has voice" /> : null}
+          <span className="tabular-nums">{cardDate(note.updatedAt)}</span>
+        </p>
+      </div>
+    </Link>
   );
 }
 
-export function NoteBrowser({ hero = false }: { hero?: boolean }) {
+export function NoteBoard() {
   const navigate = useNavigate();
   const notes = useFieldbook((state) => state.notes);
   const attachments = useFieldbook((state) => state.attachments);
@@ -85,221 +95,158 @@ export function NoteBrowser({ hero = false }: { hero?: boolean }) {
   const kinds = useFieldbook((state) => state.kinds);
   const setQuery = useFieldbook((state) => state.setQuery);
   const setTag = useFieldbook((state) => state.setTag);
-  const toggleKind = useFieldbook((state) => state.toggleKind);
-  const selected = useFieldbook((state) => state.selected);
-  const clearSelected = useFieldbook((state) => state.clearSelected);
-  const bulkTag = useFieldbook((state) => state.bulkTag);
-  const softDelete = useFieldbook((state) => state.softDelete);
-  const createNote = useFieldbook((state) => state.createNote);
-  const addAttachment = useFieldbook((state) => state.addAttachment);
+  const setKinds = useFieldbook((state) => state.setKinds);
   const focusSearch = useFieldbook((state) => state.focusSearch);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [tagDraft, setTagDraft] = useState("");
-  const [confirm, setConfirm] = useState(false);
+  const createNote = useFieldbook((state) => state.createNote);
+  const armBodyFocus = useFieldbook((state) => state.armBodyFocus);
+  const inboxCount = notes.filter((note) => note.inbox && isActive(note)).length;
   const tags = tagCounts(notes);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [filters, setFilters] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const kindValue = kinds.length === 1 ? kinds[0] : "";
+  const filtering = Boolean(query.trim() || tag || kinds.length);
 
   useEffect(() => {
-    if (focusSearch) inputRef.current?.focus();
+    if (!focusSearch) return;
+    inputRef.current?.focus();
   }, [focusSearch]);
 
-  const filtered = useMemo(
-    () => sortHome(filterNotes(notes, attachments, { query, tag, kinds }), query),
-    [notes, attachments, query, tag, kinds],
-  );
-  const pinned = !query.trim() ? filtered.filter((note) => note.pinned.value) : [];
-  const opened = !query.trim() ? filtered.filter((note) => !note.pinned.value) : filtered;
-  const activeCount = notes.filter((note) => note.deletedAt.value == null).length;
+  const visible = useMemo(() => {
+    const matched = filterNotes(notes, attachments, { query, tag, kinds });
+    const browsing = !query.trim() && !tag && kinds.length === 0;
+    const rows = browsing ? matched.filter((note) => !note.inbox) : matched;
+    return sortHome(rows, query);
+  }, [notes, attachments, query, tag, kinds]);
+
+  async function startNote() {
+    const note = await createNote("");
+    armBodyFocus(note.id);
+    await navigate({ to: "/note/$noteId", params: { noteId: note.id } });
+  }
 
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="flex items-start justify-between gap-3 px-4 pt-5">
-        <div>
-          {hero ? (
-            <>
-              <h1 className="font-serif text-4xl leading-none text-balance">Fieldbook</h1>
-              <p className="mt-2 text-muted">Facts you will need again.</p>
-            </>
-          ) : (
-            <h1 className="font-serif text-2xl">Notes</h1>
-          )}
-        </div>
-        <div className="flex">
-          <Link to="/trash" aria-label="Recently deleted" className="grid size-12 place-items-center rounded-md">
-            <Trash2 />
-          </Link>
-          <Link to="/settings" aria-label="Settings" className="grid size-12 place-items-center rounded-md">
-            <Settings />
-          </Link>
-        </div>
-      </header>
+    <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-4 pt-8 pb-28 sm:px-8 sm:pt-10">
+      <h1 className="text-3xl font-bold tracking-tight">Notes</h1>
 
-      <div className="px-4 pt-4">
-        <label className="sr-only" htmlFor={hero ? "search-hero" : "search-col"}>
-          Search notes
-        </label>
-        <input
-          id={hero ? "search-hero" : "search-col"}
-          ref={inputRef}
-          className={`${fieldClass} min-h-14 text-lg`}
-          type="search"
-          enterKeyHint="search"
-          placeholder="Search a size, a serial, a name"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-
-      <div className="px-4 pt-3">
-        <VoiceHold
-          label="Hold to talk"
-          hint="A voice note, plus a transcript you can fix."
-          onClip={async (blob, transcript, mime) => {
-            const title = firstLine(transcript, 60) || "Voice note";
-            const note = await createNote(title);
-            await addAttachment({
-              noteId: note.id,
-              kind: "voice",
-              name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
-              mime,
-              blob,
-              transcript,
-            });
-            void navigate({ to: "/note/$noteId", params: { noteId: note.id } });
-          }}
-        />
-      </div>
-
-      <div className="flex gap-2 overflow-x-auto px-4 pt-3">
-        {KINDS.map((item) => {
-          const on = kinds.includes(item.id);
-          return (
-            <button
-              key={item.id}
-              type="button"
-              aria-pressed={on}
-              className={`min-h-11 shrink-0 rounded-full border px-4 text-sm font-medium ${on ? "border-accent bg-accent text-accent-fg" : "border-line bg-card"}`}
-              onClick={() => toggleKind(item.id)}
-            >
-              {item.label}
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="flex gap-2 overflow-x-auto px-4 pt-2 xl:hidden">
-        <button
-          type="button"
-          className={`min-h-11 shrink-0 rounded-full border px-4 text-sm ${tag === null ? "border-accent bg-accent text-accent-fg" : "border-line bg-card"}`}
-          onClick={() => setTag(null)}
-        >
-          All tags
-        </button>
-        {tags.map((item) => (
+      <div className="mt-5 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            className="h-12 w-full rounded-full bg-sunken pr-12 pl-12 text-base text-ink outline-none placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            type="search"
+            enterKeyHint="search"
+            placeholder="Search notes"
+            aria-label="Search notes"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
           <button
-            key={item.tag}
             type="button"
-            className={`min-h-11 shrink-0 rounded-full border px-4 text-sm ${tag === item.tag ? "border-accent bg-accent text-accent-fg" : "border-line bg-card"}`}
-            onClick={() => setTag(tag === item.tag ? null : item.tag)}
+            className={`absolute top-1 right-1 grid size-10 place-items-center rounded-full ${tag || kinds.length ? "text-ink" : "text-muted"}`}
+            aria-pressed={filters || Boolean(tag || kinds.length)}
+            aria-label="Filter"
+            onClick={() => setFilters((open) => !open)}
           >
-            {item.tag}
-            <span className="ml-2 tabular-nums">{item.count}</span>
+            <SlidersHorizontal className="size-5" />
           </button>
-        ))}
-        <Link to="/tags" className="grid min-h-11 shrink-0 place-items-center rounded-full border border-line bg-card px-4 text-sm">
-          Rename
-        </Link>
+        </div>
+        <div className="relative">
+          <button
+            type="button"
+            className="grid size-12 place-items-center rounded-full bg-sunken text-ink"
+            aria-label="More"
+            aria-expanded={menu}
+            onClick={() => setMenu((open) => !open)}
+          >
+            <Ellipsis aria-hidden="true" />
+          </button>
+          {menu ? (
+            <>
+              <button type="button" className="fixed inset-0 z-10" aria-label="Close menu" onClick={() => setMenu(false)} />
+              <div className="absolute right-0 z-20 mt-2 w-56 overflow-hidden rounded-xl bg-card py-1 shadow-float">
+                <Link to="/inbox" className="flex min-h-12 items-center justify-between px-4 hover:bg-sunken" onClick={() => setMenu(false)}>
+                  <span className="inline-flex items-center gap-2">
+                    <Inbox className="size-4" aria-hidden="true" /> Inbox
+                  </span>
+                  {inboxCount > 0 ? <span className="tabular-nums text-muted">{inboxCount}</span> : null}
+                </Link>
+                <Link to="/trash" className="flex min-h-12 items-center gap-2 px-4 hover:bg-sunken" onClick={() => setMenu(false)}>
+                  <Trash2 className="size-4" aria-hidden="true" /> Recently deleted
+                </Link>
+                <Link to="/settings" className="flex min-h-12 items-center gap-2 px-4 hover:bg-sunken" onClick={() => setMenu(false)}>
+                  <Settings className="size-4" aria-hidden="true" /> Settings
+                </Link>
+              </div>
+            </>
+          ) : null}
+        </div>
       </div>
 
-      {selected.length > 0 ? (
-        <div className="mx-4 mt-3 hidden flex-col gap-2 rounded-lg border border-line bg-card p-3 lg:flex">
-          <p className="font-medium tabular-nums">{selected.length} selected</p>
-          <div className="flex flex-wrap gap-2">
-            <input
-              className={`${fieldClass} max-w-xs`}
-              list="bulk-tags"
-              value={tagDraft}
-              placeholder="Tag"
-              aria-label="Tag for selected notes"
-              onChange={(event) => setTagDraft(event.target.value)}
-            />
-            <datalist id="bulk-tags">
+      {filters ? (
+        <div className="mt-3 grid gap-2 rounded-xl bg-card p-3 shadow-card sm:grid-cols-2">
+          <label className="block text-sm text-muted">
+            Tag
+            <select
+              className="mt-1 h-11 w-full rounded-md bg-sunken px-2 text-ink"
+              aria-label="Filter by tag"
+              value={tag ?? ""}
+              onChange={(event) => setTag(event.target.value || null)}
+            >
+              <option value="">Any</option>
               {tags.map((item) => (
-                <option key={item.tag} value={item.tag} />
+                <option key={item.tag} value={item.tag}>
+                  {item.tag}
+                </option>
               ))}
-            </datalist>
-            <Button
-              variant="primary"
-              onClick={() => {
-                void bulkTag(selected, tagDraft);
-                setTagDraft("");
+            </select>
+          </label>
+          <label className="block text-sm text-muted">
+            With
+            <select
+              className="mt-1 h-11 w-full rounded-md bg-sunken px-2 text-ink"
+              aria-label="Filter by attachment"
+              value={kindValue}
+              onChange={(event) => {
+                const value = event.target.value as KindFilter | "";
+                setKinds(value ? [value] : []);
               }}
             >
-              Apply tag
-            </Button>
-            <Button variant="danger" onClick={() => setConfirm(true)}>
-              Delete
-            </Button>
-            <Button onClick={clearSelected}>Clear</Button>
-          </div>
+              <option value="">Anything</option>
+              {KINDS.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       ) : null}
 
-      <div className="mt-4">
-        {activeCount === 0 ? (
-          <EmptyCopy title="Nothing filed yet." body="Type the fact, or photograph the label." />
-        ) : filtered.length === 0 ? (
-          <EmptyCopy title="No match." body="Try a serial, a caption, or the words from a voice note." />
-        ) : query.trim() ? (
-          <NoteRows notes={filtered} query={query} />
-        ) : (
-          <>
-            {pinned.length ? (
-              <section>
-                <h2 className="px-4 pb-1 text-sm font-medium text-muted">Pinned</h2>
-                <NoteRows notes={pinned} query="" />
-              </section>
-            ) : null}
-            <section>
-              <h2 className="px-4 pb-1 pt-4 text-sm font-medium text-muted">Last opened</h2>
-              {opened.length ? <NoteRows notes={opened} query="" /> : <p className="px-4 text-sm text-muted">Open a note and it will settle here.</p>}
-            </section>
-          </>
-        )}
-      </div>
+      <button
+        type="button"
+        className="mt-4 hidden min-h-14 w-full items-center rounded-xl bg-card px-5 text-left text-muted shadow-card md:flex"
+        onClick={() => void startNote()}
+      >
+        Take a note…
+      </button>
 
-      {activeCount === 0 ? (
-        <div className="px-4 pb-6">
-          <Link to="/new" className="inline-flex min-h-12 items-center justify-center rounded-md bg-accent px-4 font-medium text-accent-fg">
-            New note
-          </Link>
+      {visible.length ? (
+        <div className="mt-4 columns-2 gap-3 md:columns-3 xl:columns-4">
+          {visible.map((note) => (
+            <NoteCard key={note.id} note={note} attachments={attachments} />
+          ))}
         </div>
-      ) : null}
+      ) : (
+        <div className="grid flex-1 place-items-center">
+          <p className="text-muted">{filtering ? "No matching notes." : "No notes"}</p>
+        </div>
+      )}
 
-      {hero ? (
-        <p className="px-4 pb-4 text-sm text-muted">
-          <Link to="/inbox" className="inline-flex min-h-11 items-center gap-2">
-            <Inbox className="size-4" aria-hidden="true" /> Inbox
-          </Link>
-        </p>
-      ) : null}
-
-      {confirm ? (
-        <Modal title="Delete selected notes?" onClose={() => setConfirm(false)}>
-          <p>They stay in recently deleted for 30 days.</p>
-          <div className="mt-4 flex gap-2">
-            <Button
-              variant="danger"
-              onClick={() => {
-                void softDelete(selected);
-                setConfirm(false);
-              }}
-            >
-              Delete
-            </Button>
-            <Button onClick={() => setConfirm(false)}>Cancel</Button>
-          </div>
-        </Modal>
-      ) : null}
+      <button type="button" className="fab grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float md:hidden" aria-label="New note" onClick={() => void startNote()}>
+        <Plus aria-hidden="true" />
+      </button>
     </div>
   );
 }

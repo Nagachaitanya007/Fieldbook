@@ -1,36 +1,58 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
-import { NoteRows } from "@/components/fieldbook/note-list";
-import { EmptyCopy, iconBtn } from "@/components/fieldbook/ui";
-import { isActive, sortHome } from "@/fieldbook/search";
+import { BackLink, EmptyCopy } from "@/components/fieldbook/ui";
+import { attachmentsFor, isActive } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
+import type { Attachment, Note } from "@/fieldbook/types";
 
 export const Route = createFileRoute("/_app/inbox")({
   component: InboxPage,
 });
 
+function captureText(note: Note, attachments: Attachment[]): string {
+  const body = note.body.value.trim();
+  if (body) return body;
+  const rows = attachmentsFor(attachments, note.id);
+  const voice = rows.find((row) => row.kind === "voice" && row.transcript.trim());
+  if (voice) return voice.transcript.trim();
+  const photo = rows.find((row) => row.kind === "photo");
+  if (photo) return photo.caption.trim() || photo.ocrText.trim() || "Photo";
+  const link = rows.find((row) => row.kind === "link");
+  if (link) return link.linkTitle || link.linkUrl || "Link";
+  const file = rows[0];
+  if (file) return file.name || file.kind;
+  return "Empty capture";
+}
+
 function InboxPage() {
   const notes = useFieldbook((state) => state.notes);
-  const rows = sortHome(
-    notes.filter((note) => note.inbox && isActive(note)),
-    "",
-  );
+  const attachments = useFieldbook((state) => state.attachments);
+  const rows = notes
+    .filter((note) => note.inbox && isActive(note))
+    .sort((a, b) => b.createdAt - a.createdAt);
 
   return (
     <main>
       <header className="flex items-center gap-2 px-2 pt-4">
-        <Link to="/" aria-label="Back" className={iconBtn}>
-          <ArrowLeft />
-        </Link>
-        <h1 className="font-serif text-3xl">Inbox</h1>
+        <BackLink />
+        <h1 className="text-2xl font-semibold">Inbox</h1>
       </header>
-      <p className="px-4 pt-2 text-pretty text-muted">Paste or drop a photo, PDF, link, or sentence while no note is open. It lands here.</p>
+      <p className="px-4 pt-2 text-pretty text-muted">Untitled captures. Open one to keep writing.</p>
       {rows.length ? (
-        <div className="mt-4">
-          <NoteRows notes={rows} query="" />
-        </div>
+        <ul className="mx-auto mt-4 max-w-lg px-4 pb-10">
+          {rows.map((note) => (
+            <li key={note.id} className="-mt-2 first:mt-0">
+              <Link
+                to="/note/$noteId"
+                params={{ noteId: note.id }}
+                className="block rounded-lg border border-line bg-card px-4 py-5"
+              >
+                <p className="line-clamp-6 whitespace-pre-wrap text-lg leading-relaxed">{captureText(note, attachments)}</p>
+              </Link>
+            </li>
+          ))}
+        </ul>
       ) : (
-        <EmptyCopy title="Inbox is clear." body="Share something in, or paste it. Fieldbook will hold it until you file it." />
+        <EmptyCopy title="No captures." body="Paste or drop something while no note is open, and it lands here untitled." />
       )}
     </main>
   );

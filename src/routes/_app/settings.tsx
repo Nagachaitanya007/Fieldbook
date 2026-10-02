@@ -1,9 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button, fieldClass, iconBtn } from "@/components/fieldbook/ui";
+import { BackLink, Button, fieldClass } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
 import type { SyncPacket } from "@/fieldbook/types";
+import { signIn } from "@/lib/auth/client";
+import { SignInGate, UserButton } from "@/lib/auth/gates";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsPage,
@@ -17,11 +18,13 @@ function SettingsPage() {
   const importZipFile = useFieldbook((state) => state.importZipFile);
   const syncPacket = useFieldbook((state) => state.syncPacket);
   const importSync = useFieldbook((state) => state.importSync);
+  const syncAccount = useFieldbook((state) => state.syncAccount);
   const setBanner = useFieldbook((state) => state.setBanner);
   const [pin, setPinValue] = useState("");
   const [confirm, setConfirm] = useState("");
   const [current, setCurrent] = useState("");
   const [message, setMessage] = useState("");
+  const [syncing, setSyncing] = useState(false);
   const zipRef = useRef<HTMLInputElement>(null);
   const syncRef = useRef<HTMLInputElement>(null);
 
@@ -56,15 +59,13 @@ function SettingsPage() {
   return (
     <main className="mx-auto w-full max-w-2xl px-4 py-4">
       <header className="flex items-center gap-2">
-        <Link to="/" aria-label="Back" className={iconBtn}>
-          <ArrowLeft />
-        </Link>
-        <h1 className="font-serif text-3xl">Settings</h1>
+        <BackLink />
+        <h1 className="font-semibold text-3xl">Settings</h1>
       </header>
       <p className="mt-3 text-pretty text-muted">Fieldbook stays in this browser. Notes, photos, and voice clips are not uploaded.</p>
 
       <section className="mt-8 border-t border-line pt-6">
-        <h2 className="font-serif text-2xl">App lock</h2>
+        <h2 className="font-semibold text-2xl">App lock</h2>
         <p className="mt-2 text-pretty text-muted">A PIN stored only as a hash. It is not a password manager, and it is not your account.</p>
         {pinSet ? (
           <form
@@ -122,7 +123,7 @@ function SettingsPage() {
       </section>
 
       <section className="mt-8 border-t border-line pt-6">
-        <h2 className="font-serif text-2xl">Export and import</h2>
+        <h2 className="font-semibold text-2xl">Export and import</h2>
         <p className="mt-2 text-pretty text-muted">A zip with one text file per note, plus the photos, clips, and files. Importing it back uses the same conflict rule as sync.</p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button variant="primary" onClick={() => void downloadExport()}>
@@ -147,7 +148,39 @@ function SettingsPage() {
       </section>
 
       <section className="mt-8 border-t border-line pt-6">
-        <h2 className="font-serif text-2xl">Sync stub</h2>
+        <h2 className="font-semibold text-2xl">Google account</h2>
+        <p className="mt-2 text-pretty text-muted">
+          Optional. Fieldbook still works on this device if you never sign in. With Google, a copy of the words, checklist, and captions is kept for that account. Photos and voice stay here. If the same field changed in two places, both versions are kept and you choose.
+        </p>
+        <div className="mt-4 space-y-3">
+          <SignInGate
+            fallback={
+              <Button variant="primary" onClick={() => void signIn("grok-google", { callbackURL: "/settings" })}>
+                Continue with Google
+              </Button>
+            }
+          >
+            <UserButton />
+            <Button
+              variant="primary"
+              disabled={syncing}
+              onClick={() => {
+                setSyncing(true);
+                void syncAccount()
+                  .catch((error: unknown) => {
+                    setBanner(error instanceof Error ? error.message : "Could not sync.");
+                  })
+                  .finally(() => setSyncing(false));
+              }}
+            >
+              {syncing ? "Syncing…" : "Sync now"}
+            </Button>
+          </SignInGate>
+        </div>
+      </section>
+
+      <section className="mt-8 border-t border-line pt-6">
+        <h2 className="font-semibold text-2xl">Sync stub</h2>
         <p className="mt-2 text-pretty text-muted">
           No server. A packet moves note text between two copies of Fieldbook. If the same field changed in both, both versions are kept and you are asked. Media still travels in the zip.
         </p>
@@ -180,7 +213,7 @@ function SettingsPage() {
       </section>
 
       <section className="mt-8 border-t border-line pt-6">
-        <h2 className="font-serif text-2xl">Also</h2>
+        <h2 className="font-semibold text-2xl">Also</h2>
         <div className="mt-3 flex flex-col items-start gap-1">
           <Link to="/tags" className="inline-flex min-h-12 items-center font-medium">
             Rename tags

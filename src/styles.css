@@ -1,37 +1,46 @@
-@import "@fontsource/public-sans/latin-400.css";
-@import "@fontsource/public-sans/latin-500.css";
-@import "@fontsource/public-sans/latin-600.css";
-@import "@fontsource/newsreader/latin-500.css";
-@import "@fontsource/newsreader/latin-600.css";
+@import "@fontsource/manrope/latin-400.css";
+@import "@fontsource/manrope/latin-500.css";
+@import "@fontsource/manrope/latin-600.css";
+@import "@fontsource/manrope/latin-700.css";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Public Sans", "Segoe UI", system-ui, sans-serif;
-  --font-serif: "Newsreader", Georgia, "Iowan Old Style", serif;
-  --color-paper: #f4f3ef;
-  --color-ink: #141413;
-  --color-muted: #3f3e3a;
-  --color-line: #d9d6ce;
-  --color-card: #fffcf8;
-  --color-accent: #1c3a32;
-  --color-accent-fg: #f4f3ef;
-  --color-danger: #8e2a2a;
+  --font-sans: "Manrope", "Segoe UI", system-ui, sans-serif;
+  --color-paper: #f3f1ec;
+  --color-sheet: #ffffff;
+  --color-ink: #1a1916;
+  --color-muted: #726d66;
+  --color-line: #e6e1d8;
+  --color-card: #ffffff;
+  --color-sunken: #e8e3da;
+  --color-accent: #ffc107;
+  --color-accent-fg: #1a1916;
+  --color-danger: #c2342a;
   --radius-sm: 0.5rem;
   --radius-md: 0.75rem;
-  --radius-lg: 1.25rem;
-  --radius-xl: 1.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
+  --radius-2xl: 1.5rem;
+  --shadow-card: 0 1px 2px rgb(28 27 25 / 5%), 0 6px 18px rgb(28 27 25 / 6%);
+  --shadow-lift: 0 2px 8px rgb(28 27 25 / 8%), 0 14px 32px rgb(28 27 25 / 10%);
+  --shadow-float: 0 8px 28px rgb(28 27 25 / 16%), 0 2px 6px rgb(28 27 25 / 8%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-paper: #121310;
-    --color-ink: #f6f4ee;
-    --color-muted: #c8c3b8;
-    --color-line: #2e2f2a;
-    --color-card: #1c1d19;
-    --color-accent: #d7e4da;
-    --color-accent-fg: #14211b;
-    --color-danger: #ffb4b0;
+    --color-paper: #12110f;
+    --color-sheet: #1c1b18;
+    --color-ink: #f3f0ea;
+    --color-muted: #a39e94;
+    --color-line: #34322c;
+    --color-card: #242320;
+    --color-sunken: #2c2a26;
+    --color-accent: #ffc107;
+    --color-accent-fg: #1a1916;
+    --color-danger: #ff8a80;
+    --shadow-card: 0 0 0 1px rgb(255 255 255 / 6%);
+    --shadow-lift: 0 0 0 1px rgb(255 255 255 / 14%);
+    --shadow-float: 0 12px 32px rgb(0 0 0 / 50%);
   }
 }
 
@@ -58,27 +67,44 @@
   }
 
   button:not(:disabled),
-  [role="button"]:not(:disabled) {
+  [role="button"]:not(:disabled),
+  summary {
     cursor: pointer;
   }
 
   ::selection {
-    background: color-mix(in oklab, var(--color-accent) 30%, var(--color-paper));
+    background: color-mix(in oklab, var(--color-accent) 45%, var(--color-paper));
   }
 }
 
-.pad-nav {
-  padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+.cover {
+  aspect-ratio: 4 / 3;
 }
 
-@media (min-width: 1024px) {
-  .pad-nav {
-    padding-bottom: 0;
-  }
+.editor-pad {
+  padding-bottom: calc(6.25rem + env(safe-area-inset-bottom));
 }
 
 .dock {
+  padding-top: 0.25rem;
   padding-bottom: env(safe-area-inset-bottom);
+}
+
+.dock button {
+  width: 2.5rem;
+  height: 2.5rem;
+  flex: 0 0 auto;
+}
+
+.listen-chip {
+  bottom: calc(6.5rem + env(safe-area-inset-bottom));
+}
+
+.fab {
+  position: fixed;
+  right: 1.25rem;
+  bottom: calc(1.5rem + env(safe-area-inset-bottom));
+  z-index: 20;
 }
 
 @keyframes rec-pulse {

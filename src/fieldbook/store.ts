@@ -7,12 +7,14 @@ import type {
   AttachmentKind,
   ChecklistItem,
   Conflict,
+  FieldSnap,
   KindFilter,
   Note,
   SyncPacket,
 } from "./types";
-import { TRASH_MS, blankNote, bumpField, writeField } from "./types";
+import { TRASH_MS, blankNote, bumpField, valuesEqual, writeField } from "./types";
 import { blobFromZip, exportZip, readZip } from "./zipio";
+import { pullAccount, pushAccount } from "./account-sync";
 
 type Banner = string | null;
 
@@ -31,15 +33,21 @@ type State = {
   openNoteId: string | null;
   banner: Banner;
   focusSearch: number;
+  resumed: boolean;
+  bodyFocusId: string | null;
   boot: () => Promise<void>;
   setQuery: (query: string) => void;
   setTag: (tag: string | null) => void;
   toggleKind: (kind: KindFilter) => void;
+  setKinds: (kinds: KindFilter[]) => void;
   toggleSelected: (id: string) => void;
   clearSelected: () => void;
   setOpenNoteId: (id: string | null) => void;
   setBanner: (banner: Banner) => void;
   requestSearchFocus: () => void;
+  markResumed: () => void;
+  armBodyFocus: (id: string) => void;
+  clearBodyFocus: () => void;
   createNote: (title: string, inbox?: boolean) => Promise<Note>;
   patchNote: (id: string, recipe: (note: Note, now: number) => void) => Promise<void>;
   touchOpened: (id: string) => Promise<void>;
@@ -75,6 +83,7 @@ type State = {
   importZipFile: (file: File) => Promise<void>;
   syncPacket: () => SyncPacket;
   importSync: (packet: SyncPacket) => Promise<{ applied: number; conflicts: number }>;
+  syncAccount: () => Promise<void>;
   resolveConflict: (id: string, choice: "local" | "incoming" | "both") => Promise<void>;
 };
 
@@ -86,6 +95,35 @@ function replaceNote(notes: Note[], note: Note): Note[] {
   const next = notes.slice();
   next[index] = note;
   return next;
+}
+
+const HISTORY_FIELDS = ["title", "body", "checklist"] as const;
+const HISTORY_GAP_MS = 30_000;
+const HISTORY_KEEP = 20;
+
+function historyBlank(field: (typeof HISTORY_FIELDS)[number], value: FieldSnap["value"]): boolean {
+  if (field === "checklist") return Array.isArray(value) && value.length === 0;
+  return !String(value).trim();
+}
+
+async function rememberHistory(before: Note, after: Note, now: number) {
+  const existing = await db.historyFor(before.id);
+  for (const field of HISTORY_FIELDS) {
+    if (valuesEqual(before[field].value, after[field].value)) continue;
+    if (historyBlank(field, before[field].value)) continue;
+    const recent = existing.filter((row) => row.field === field).sort((a, b) => b.at - a.at)[0];
+    if (recent && now - recent.at < HISTORY_GAP_MS) continue;
+    const row: FieldSnap = {
+      id: crypto.randomUUID(),
+      noteId: before.id,
+      field,
+      value: structuredClone(before[field].value) as FieldSnap["value"],
+      at: now,
+    };
+    await db.putHistory(row);
+    const mine = [row, ...existing.filter((item) => item.field === field)].sort((a, b) => b.at - a.at);
+    await Promise.all(mine.slice(HISTORY_KEEP).map((extra) => db.deleteHistory(extra.id)));
+  }
 }
 
 async function rememberConflict(conflict: Conflict, current: Conflict[]): Promise<Conflict[]> {
@@ -123,6 +161,8 @@ export const useFieldbook = create<State>((set, get) => ({
   openNoteId: null,
   banner: null,
   focusSearch: 0,
+  resumed: false,
+  bodyFocusId: null,
 
   boot: () => {
     if (!bootPromise) {
@@ -175,6 +215,7 @@ export const useFieldbook = create<State>((set, get) => ({
     set((state) => ({
       kinds: state.kinds.includes(kind) ? state.kinds.filter((item) => item !== kind) : [...state.kinds, kind],
     })),
+  setKinds: (kinds) => set({ kinds }),
   toggleSelected: (id) =>
     set((state) => ({
       selected: state.selected.includes(id) ? state.selected.filter((item) => item !== id) : [...state.selected, id],
@@ -182,7 +223,10 @@ export const useFieldbook = create<State>((set, get) => ({
   clearSelected: () => set({ selected: [] }),
   setOpenNoteId: (id) => set({ openNoteId: id }),
   setBanner: (banner) => set({ banner }),
-  requestSearchFocus: () => set((state) => ({ focusSearch: state.focusSearch + 1, query: state.query })),
+  requestSearchFocus: () => set((state) => ({ focusSearch: state.focusSearch + 1 })),
+  markResumed: () => set({ resumed: true }),
+  armBodyFocus: (id) => set({ bodyFocusId: id }),
+  clearBodyFocus: () => set({ bodyFocusId: null }),
 
   createNote: async (title, inbox = false) => {
     const note = blankNote(crypto.randomUUID(), title.trim(), Date.now(), inbox);
@@ -198,6 +242,7 @@ export const useFieldbook = create<State>((set, get) => ({
     const now = Date.now();
     recipe(note, now);
     note.updatedAt = now;
+    await rememberHistory(current, note, now);
     await db.putNote(note);
     set({ notes: replaceNote(get().notes, note) });
   },
@@ -232,6 +277,7 @@ export const useFieldbook = create<State>((set, get) => ({
     const attachments = get().attachments;
     await dropBlobs(attachments, id);
     await db.deleteNote(id);
+    await db.deleteHistoryFor(id);
     const conflicts = get().conflicts.filter((row) => row.noteId === id);
     for (const row of conflicts) await db.deleteConflict(row.id);
     set({
@@ -354,9 +400,7 @@ export const useFieldbook = create<State>((set, get) => ({
     const openNote = open ? get().notes.find((note) => note.id === open && note.deletedAt.value == null) : undefined;
     let noteId = openNote?.id ?? null;
     if (!noteId) {
-      const first = files[0];
-      const title = first ? first.name.replace(/\.[^.]+$/, "") || "Inbox" : "Inbox";
-      const note = await get().createNote(title, true);
+      const note = await get().createNote("", true);
       noteId = note.id;
     }
     for (const file of files) {
@@ -421,7 +465,7 @@ export const useFieldbook = create<State>((set, get) => ({
       return openNote.id;
     }
     if (isHttpUrl(value)) {
-      const note = await get().createNote(new URL(value).hostname, true);
+      const note = await get().createNote("", true);
       await get().addAttachment({
         noteId: note.id,
         kind: "link",
@@ -432,8 +476,7 @@ export const useFieldbook = create<State>((set, get) => ({
       });
       return note.id;
     }
-    const { firstLine } = await import("./format");
-    const note = await get().createNote(firstLine(value) || "Inbox", true);
+    const note = await get().createNote("", true);
     await get().patchNote(note.id, (row, now) => {
       row.body = bumpField(row.body, value, now);
     });
@@ -565,6 +608,61 @@ export const useFieldbook = create<State>((set, get) => ({
     }
     set({ notes, conflicts });
     return { applied, conflicts: conflicts.length - before };
+  },
+
+  syncAccount: async () => {
+    const remote = await pullAccount();
+    let conflicts = get().conflicts;
+    const before = conflicts.length;
+    const notes = get().notes.slice();
+    for (const incoming of remote.notes) {
+      const local = notes.find((note) => note.id === incoming.id);
+      const result = applyRemoteNote(local, incoming, Date.now(), () => crypto.randomUUID());
+      if (result.changed || !local) {
+        await db.putNote(result.note);
+        const index = notes.findIndex((note) => note.id === result.note.id);
+        if (index < 0) notes.push(result.note);
+        else notes[index] = result.note;
+      }
+      for (const conflict of result.conflicts) conflicts = await rememberConflict(conflict, conflicts);
+    }
+    let attachments = get().attachments.slice();
+    for (const incoming of remote.attachments) {
+      const existing = attachments.find((row) => row.id === incoming.id);
+      if (!existing) {
+        const row = { ...incoming, blobId: null };
+        await db.putAttachment(row);
+        attachments.push(row);
+        continue;
+      }
+      const filled: Attachment = {
+        ...existing,
+        caption: existing.caption || incoming.caption,
+        transcript: existing.transcript || incoming.transcript,
+        ocrText: existing.ocrText || incoming.ocrText,
+        linkTitle: existing.linkTitle || incoming.linkTitle,
+        linkUrl: existing.linkUrl || incoming.linkUrl,
+        rotation: existing.rotation || incoming.rotation,
+      };
+      if (JSON.stringify(filled) !== JSON.stringify(existing)) {
+        await db.putAttachment(filled);
+        attachments = attachments.map((row) => (row.id === filled.id ? filled : row));
+      }
+    }
+    set({ notes, attachments, conflicts });
+    const blocked = new Set(conflicts.map((row) => row.noteId));
+    await pushAccount({
+      data: {
+        notes: notes.filter((note) => !blocked.has(note.id)),
+        attachments: attachments.map((row) => ({ ...row, blobId: null })),
+      },
+    });
+    const added = conflicts.length - before;
+    set({
+      banner: added
+        ? `Synced. ${added} field${added === 1 ? "" : "s"} changed in both places — choose which to keep.`
+        : "Synced with your account. Photos and voice stay on this device.",
+    });
   },
 
   resolveConflict: async (id, choice) => {

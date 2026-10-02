@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Camera,
+  Circle,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -185,7 +186,7 @@ function LinkCard({ row }: { row: Attachment }) {
   );
 }
 
-export function AttachmentList({ noteId, rows }: { noteId: string; rows: Attachment[] }) {
+export function AttachmentList({ noteId, rows, extra, markId }: { noteId: string; rows: Attachment[]; extra?: ReactNode; markId?: string | null }) {
   const add = useFieldbook((state) => state.addAttachment);
   const patch = useFieldbook((state) => state.patchAttachment);
   const setBanner = useFieldbook((state) => state.setBanner);
@@ -303,73 +304,70 @@ export function AttachmentList({ noteId, rows }: { noteId: string; rows: Attachm
   const rest = rows.filter((row) => row.kind !== "photo");
 
   return (
-    <section className="mt-8">
-      <h2 className="font-serif text-2xl">Attachments</h2>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button onClick={() => photoRef.current?.click()}>
-          <ImagePlus aria-hidden="true" /> Photos
-        </Button>
-        <Button onClick={() => cameraRef.current?.click()}>
-          <Camera aria-hidden="true" /> Camera
-        </Button>
-        <Button onClick={() => videoRef.current?.click()}>
-          <Video aria-hidden="true" /> Video file
-        </Button>
-        <Button onClick={() => void startVideo()}>
-          <Video aria-hidden="true" /> Record 60s
-        </Button>
-        <Button onClick={() => fileRef.current?.click()}>
-          <FileText aria-hidden="true" /> File
-        </Button>
-        <Button onClick={() => setLinkOpen(true)}>
-          <Link2 aria-hidden="true" /> Link
-        </Button>
+    <>
+      {photos.length ? (
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          {photos.map((row) => (
+            <div key={row.id} id={`att-${row.id}`} className={markId === row.id ? "rounded-xl ring-2 ring-accent" : undefined}>
+              <PhotoCard row={row} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {rest.length ? (
+        <div className="mt-3 space-y-3">
+          {rest.map((row) => {
+            const marked = markId === row.id ? "rounded-xl ring-2 ring-accent" : undefined;
+            const body = row.kind === "voice" ? <VoiceCard row={row} /> : row.kind === "video" ? <VideoCard row={row} /> : row.kind === "link" ? <LinkCard row={row} /> : <FileCard row={row} />;
+            return (
+              <div key={row.id} id={`att-${row.id}`} className={marked}>
+                {body}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+      <div className="fixed inset-x-0 bottom-0 z-20 overflow-x-auto rounded-t-2xl border-t border-line bg-sheet shadow-float">
+        <div className="mx-auto w-full max-w-2xl">
+          {recording ? <p className="px-4 pt-2 text-center text-sm">Recording. Stops at 60 seconds.</p> : null}
+          <video ref={previewRef} autoPlay muted playsInline className={recording ? "mx-auto max-h-40 w-full bg-ink" : "hidden"} />
+          <div className="dock flex w-max min-w-full items-center justify-around">
+            {extra}
+            <VoiceHold compact label="Hold to talk" onClip={async (blob, transcript, mime) => {
+              await add({
+                noteId,
+                kind: "voice",
+                name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
+                mime,
+                blob,
+                transcript,
+              });
+            }} />
+            <button type="button" className={iconBtn} aria-label="Camera" onClick={() => cameraRef.current?.click()}>
+              <Camera />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Photos" onClick={() => photoRef.current?.click()}>
+              <ImagePlus />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Video" onClick={() => videoRef.current?.click()}>
+              <Video />
+            </button>
+            <button type="button" className={iconBtn} aria-label={recording ? "Stop video" : "Record a 60 second video"} onClick={() => void (recording ? stopVideo() : startVideo())}>
+              <Circle className={recording ? "fill-danger text-danger" : ""} />
+            </button>
+            <button type="button" className={iconBtn} aria-label="File" onClick={() => fileRef.current?.click()}>
+              <FileText />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Link" onClick={() => setLinkOpen(true)}>
+              <Link2 />
+            </button>
+          </div>
+        </div>
       </div>
       <input ref={photoRef} className="sr-only" tabIndex={-1} type="file" accept="image/*" multiple onChange={(event) => void addFiles(event.target.files, "photo")} />
       <input ref={cameraRef} className="sr-only" tabIndex={-1} type="file" accept="image/*" capture="environment" onChange={(event) => void addFiles(event.target.files, "photo")} />
       <input ref={videoRef} className="sr-only" tabIndex={-1} type="file" accept="video/*" onChange={(event) => void addFiles(event.target.files, "video")} />
       <input ref={fileRef} className="sr-only" tabIndex={-1} type="file" multiple onChange={(event) => void addFiles(event.target.files)} />
-      <div className="mt-4">
-        <VoiceHold
-          label="Hold to add a voice clip"
-          onClip={async (blob, transcript, mime) => {
-            await add({
-              noteId,
-              kind: "voice",
-              name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
-              mime,
-              blob,
-              transcript,
-            });
-          }}
-        />
-      </div>
-      {recording ? (
-        <div className="mt-3 rounded-lg border border-line bg-card p-3">
-          <p className="text-sm font-medium">Recording. Stops at 60 seconds.</p>
-          <Button className="mt-3" variant="primary" onClick={() => void stopVideo()}>
-            Stop
-          </Button>
-        </div>
-      ) : null}
-      <video
-        ref={previewRef}
-        autoPlay
-        muted
-        playsInline
-        className={recording ? "mt-3 max-h-64 w-full rounded-md bg-ink" : "hidden"}
-      />
-      {photos.length ? (
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">{photos.map((row) => <PhotoCard key={row.id} row={row} />)}</div>
-      ) : null}
-      <div className="mt-3 space-y-3">
-        {rest.map((row) => {
-          if (row.kind === "voice") return <VoiceCard key={row.id} row={row} />;
-          if (row.kind === "video") return <VideoCard key={row.id} row={row} />;
-          if (row.kind === "link") return <LinkCard key={row.id} row={row} />;
-          return <FileCard key={row.id} row={row} />;
-        })}
-      </div>
       {linkOpen ? (
         <Modal title="Add a link" onClose={() => setLinkOpen(false)}>
           <label className="block text-sm text-muted" htmlFor="link-url">
@@ -385,6 +383,6 @@ export function AttachmentList({ noteId, rows }: { noteId: string; rows: Attachm
           </Button>
         </Modal>
       ) : null}
-    </section>
+    </>
   );
 }

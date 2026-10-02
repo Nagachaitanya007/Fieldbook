@@ -11,7 +11,7 @@ export const Route = createRootRoute({
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: APP_NAME },
-      { name: "description", content: "Facts you will need again. Sizes, serials, fixes, names, and dates." },
+      { name: "description", content: "Notes on this device." },
       { name: "theme-color", content: "#1c3a32" },
     ],
     links: [

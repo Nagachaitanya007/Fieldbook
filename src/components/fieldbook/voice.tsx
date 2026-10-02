@@ -1,16 +1,18 @@
+import { clsx } from "clsx";
 import { Mic } from "lucide-react";
 import { useRef, useState } from "react";
+import { iconBtn } from "@/components/fieldbook/ui";
 import { pickAudioMime, startRecognition } from "@/fieldbook/media";
 import { useFieldbook } from "@/fieldbook/store";
-import { clsx } from "clsx";
 
 type Props = {
   label: string;
   hint?: string;
+  compact?: boolean;
   onClip: (blob: Blob, transcript: string, mime: string) => void | Promise<void>;
 };
 
-export function VoiceHold({ label, hint, onClip }: Props) {
+export function VoiceHold({ label, hint, compact = false, onClip }: Props) {
   const setBanner = useFieldbook((state) => state.setBanner);
   const [live, setLive] = useState("");
   const [recording, setRecording] = useState(false);
@@ -84,13 +86,37 @@ export function VoiceHold({ label, hint, onClip }: Props) {
     if (recorder.current) void finish();
   }
 
+  if (compact) {
+    return (
+      <span className="relative">
+        {recording ? (
+          <span className="listen-chip fixed inset-x-4 z-30 rounded-full bg-card px-4 py-2 text-center text-sm text-ink shadow-float">
+            {live || "Listening…"}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          className={clsx(iconBtn, recording && "rec-pulse bg-accent text-accent-fg")}
+          aria-pressed={recording}
+          aria-label={recording ? "Listening" : label}
+          onPointerDown={(event) => void start(event)}
+          onPointerUp={stop}
+          onPointerCancel={stop}
+          onContextMenu={(event) => event.preventDefault()}
+        >
+          <Mic aria-hidden="true" />
+        </button>
+      </span>
+    );
+  }
+
   return (
     <div>
       <button
         type="button"
         className={clsx(
-          "flex min-h-16 w-full items-center justify-center gap-3 rounded-lg border border-line bg-accent px-4 text-lg font-medium text-accent-fg",
-          recording && "rec-pulse",
+          "flex min-h-16 w-full items-center justify-center gap-3 rounded-lg border px-4 text-base font-medium",
+          recording ? "rec-pulse border-accent bg-accent text-accent-fg" : "border-line bg-card text-ink",
         )}
         aria-pressed={recording}
         onPointerDown={(event) => void start(event)}

@@ -1,7 +1,6 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-import { EmptyCopy, fieldClass, iconBtn } from "@/components/fieldbook/ui";
+import { BackLink, EmptyCopy, fieldClass } from "@/components/fieldbook/ui";
 import { tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
 
@@ -20,10 +19,8 @@ function TagsPage() {
   return (
     <main>
       <header className="flex items-center gap-2 px-2 pt-4">
-        <Link to="/" aria-label="Back" className={iconBtn}>
-          <ArrowLeft />
-        </Link>
-        <h1 className="font-serif text-3xl">Tags</h1>
+        <BackLink />
+        <h1 className="text-2xl font-semibold">Tags</h1>
       </header>
       <p className="px-4 pt-2 text-pretty text-muted">One tag per note. Renaming updates every note that uses it.</p>
       {tags.length ? (

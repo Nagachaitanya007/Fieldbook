@@ -1,6 +1,5 @@
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { ArrowLeft } from "lucide-react";
-import { Button, EmptyCopy, iconBtn } from "@/components/fieldbook/ui";
+import { createFileRoute } from "@tanstack/react-router";
+import { BackLink, Button, EmptyCopy } from "@/components/fieldbook/ui";
 import { daysLeft, displayTitle } from "@/fieldbook/format";
 import { useFieldbook } from "@/fieldbook/store";
 
@@ -19,10 +18,8 @@ function TrashPage() {
   return (
     <main>
       <header className="flex items-center gap-2 px-2 pt-4">
-        <Link to="/" aria-label="Back" className={iconBtn}>
-          <ArrowLeft />
-        </Link>
-        <h1 className="font-serif text-3xl">Recently deleted</h1>
+        <BackLink />
+        <h1 className="text-2xl font-semibold">Recently deleted</h1>
       </header>
       <p className="px-4 pt-2 text-pretty text-muted">Notes stay here for 30 days, then they are removed from this device.</p>
       {deleted.length ? (

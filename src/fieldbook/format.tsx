@@ -108,6 +108,16 @@ export function RichText({ text }: { text: string }) {
       return;
     }
     flush(listStart);
+    if (line.startsWith("# ")) {
+      flush(listStart);
+      const text = line.slice(2);
+      blocks.push(
+        <h3 key={`h-${index}`} className="mt-3 text-xl font-semibold text-balance">
+          {inlineNodes(text, `h${index}`)}
+        </h3>,
+      );
+      return;
+    }
     if (!line.trim()) {
       blocks.push(<div key={`sp-${index}`} className="h-2" />);
       return;
@@ -146,6 +156,57 @@ export function toggleList(value: string, start: number, end: number): { next: s
     from: lineStart,
     to: lineStart + nextBlock.length,
   };
+}
+
+export function toggleHeading(value: string, start: number, end: number): { next: string; from: number; to: number } {
+  const lineStart = value.lastIndexOf("\n", Math.max(0, start - 1)) + 1;
+  const lineEndIdx = value.indexOf("\n", end);
+  const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+  const block = value.slice(lineStart, lineEnd);
+  const lines = block.split("\n");
+  const headed = lines.every((line) => line.startsWith("# ") || line.length === 0);
+  const nextLines = lines.map((line) => {
+    if (!line) return line;
+    if (headed) return line.startsWith("# ") ? line.slice(2) : line;
+    return line.startsWith("# ") ? line : `# ${line.replace(/^- /, "")}`;
+  });
+  const nextBlock = nextLines.join("\n");
+  return {
+    next: value.slice(0, lineStart) + nextBlock + value.slice(lineEnd),
+    from: lineStart,
+    to: lineStart + nextBlock.length,
+  };
+}
+
+export function insertAt(value: string, start: number, end: number, text: string): { next: string; from: number; to: number } {
+  const next = `${value.slice(0, start)}${text}${value.slice(end)}`;
+  const cursor = start + text.length;
+  return { next, from: cursor, to: cursor };
+}
+
+export function formatToday(now = new Date()): string {
+  return now.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+export function shareText(title: string, body: string, note: Note, attachments: Attachment[]): string {
+  const lines = [title.trim() || "Untitled", "", body.trim() || "(no body)", ""];
+  if (note.checklist.value.length) {
+    lines.push("Checklist:");
+    for (const item of note.checklist.value) lines.push(`${item.done ? "[x]" : "[ ]"} ${item.text}`);
+    lines.push("");
+  }
+  if (note.tag.value.trim()) lines.push(`Tag: ${note.tag.value.trim()}`, "");
+  const rows = attachments.filter((row) => row.noteId === note.id);
+  for (const row of rows) {
+    if (row.kind === "link") {
+      lines.push(row.linkTitle || row.linkUrl);
+      if (row.linkUrl) lines.push(row.linkUrl);
+      continue;
+    }
+    const extra = row.transcript.trim() || row.ocrText.trim() || row.caption.trim();
+    lines.push(extra ? `${row.kind}: ${extra}` : `${row.kind}: ${row.name}`);
+  }
+  return `${lines.join("\n").trim()}\n`;
 }
 
 export function isHttpUrl(value: string): boolean {

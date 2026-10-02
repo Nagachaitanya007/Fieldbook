@@ -1,12 +1,15 @@
+import { Link } from "@tanstack/react-router";
 import { clsx } from "clsx";
+import { ArrowLeft } from "lucide-react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useFieldbook } from "@/fieldbook/store";
 
 export const fieldClass =
   "min-h-12 w-full rounded-md border border-line bg-card px-3 text-base text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 export const iconBtn =
-  "grid size-12 shrink-0 place-items-center rounded-md text-ink hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+  "grid size-11 shrink-0 place-items-center rounded-full text-ink hover:bg-sunken focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: "primary" | "quiet" | "ghost" | "danger";
@@ -55,7 +58,7 @@ export function Modal({
         className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-line bg-card p-4 sm:p-5"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <h2 className="font-serif text-2xl text-balance">{title}</h2>
+        <h2 className="text-xl font-semibold text-balance">{title}</h2>
         <div className="mt-4">{children}</div>
       </div>
     </div>
@@ -65,20 +68,28 @@ export function Modal({
 export function EmptyCopy({ title, body }: { title: string; body: string }) {
   return (
     <div className="px-4 py-10">
-      <p className="font-serif text-2xl text-balance">{title}</p>
+      <p className="text-xl font-semibold text-balance">{title}</p>
       <p className="mt-2 max-w-sm text-pretty text-muted">{body}</p>
     </div>
   );
 }
 
-export function useWide(): boolean {
-  const [wide, setWide] = useState(false);
-  useEffect(() => {
-    const query = window.matchMedia("(min-width: 1280px)");
-    const apply = () => setWide(query.matches);
-    apply();
-    query.addEventListener("change", apply);
-    return () => query.removeEventListener("change", apply);
-  }, []);
-  return wide;
+export function BackLink() {
+  const notes = useFieldbook((state) => state.notes);
+  const last = [...notes]
+    .filter((note) => note.deletedAt.value == null)
+    .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0) || b.updatedAt - a.updatedAt)[0];
+  if (!last) {
+    return (
+      <Link to="/" aria-label="Back" className={iconBtn}>
+        <ArrowLeft />
+      </Link>
+    );
+  }
+  return (
+    <Link to="/note/$noteId" params={{ noteId: last.id }} aria-label="Back" className={iconBtn}>
+      <ArrowLeft />
+    </Link>
+  );
 }
+

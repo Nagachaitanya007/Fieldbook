@@ -64,6 +64,30 @@ export function filterNotes(
   });
 }
 
+export type SearchHit =
+  | { kind: "title"; start: number; end: number }
+  | { kind: "body"; start: number; end: number }
+  | { kind: "checklist"; itemId: string }
+  | { kind: "attachment"; id: string };
+
+export function locateHit(note: Note, attachments: Attachment[], query: string): SearchHit | null {
+  const token = query.trim().toLowerCase().split(/\s+/).filter(Boolean)[0];
+  if (!token) return null;
+  const titleAt = note.title.value.toLowerCase().indexOf(token);
+  if (titleAt >= 0) return { kind: "title", start: titleAt, end: titleAt + token.length };
+  const bodyAt = note.body.value.toLowerCase().indexOf(token);
+  if (bodyAt >= 0) return { kind: "body", start: bodyAt, end: bodyAt + token.length };
+  const item = note.checklist.value.find((entry) => entry.text.toLowerCase().includes(token));
+  if (item) return { kind: "checklist", itemId: item.id };
+  const row = attachments.find((entry) =>
+    [entry.caption, entry.transcript, entry.ocrText, entry.name, entry.linkTitle, entry.linkUrl]
+      .join("\n")
+      .toLowerCase()
+      .includes(token),
+  );
+  return row ? { kind: "attachment", id: row.id } : null;
+}
+
 export function sortHome(notes: Note[], query: string): Note[] {
   const searching = query.trim().length > 0;
   return [...notes].sort((a, b) => {

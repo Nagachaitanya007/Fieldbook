@@ -32,7 +32,7 @@ export function LockScreen() {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-sm flex-col justify-center px-5 py-8">
-      <h1 className="font-serif text-4xl">Fieldbook</h1>
+      <h1 className="text-2xl font-medium">Fieldbook</h1>
       <p className="mt-2 text-muted">This book is locked.</p>
       <p className={`mt-6 flex h-8 gap-2 ${error ? "field-shake" : ""}`} aria-live="polite">
         {Array.from({ length: Math.max(pin.length, 4) }).map((_, index) => (
