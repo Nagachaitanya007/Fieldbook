@@ -33,6 +33,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -69,6 +70,7 @@ public class MainActivity extends Activity {
     private ByteArrayOutputStream saveBuffer;
     private String saveName = "fieldbook.bin";
     private String saveMime = "application/octet-stream";
+    private boolean openAfterSave;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -308,8 +310,16 @@ public class MainActivity extends Activity {
     private WebResourceResponse response(String relative) throws IOException {
         InputStream stream = getAssets().open(relative);
         String mime = mime(relative);
-        String encoding = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("xml") ? "utf-8" : null;
-        return new WebResourceResponse(mime, encoding, stream);
+        boolean text = mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("xml") || mime.contains("svg");
+        String encoding = text ? "utf-8" : null;
+        WebResourceResponse response = new WebResourceResponse(mime, encoding, stream);
+        response.setStatusCodeAndReasonPhrase(200, "OK");
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Type", text ? mime + "; charset=utf-8" : mime);
+        headers.put("Access-Control-Allow-Origin", ORIGIN);
+        headers.put("Cache-Control", "no-cache");
+        response.setResponseHeaders(headers);
+        return response;
     }
 
     private static String mime(String path) {
@@ -639,6 +649,41 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Could not save " + name, Toast.LENGTH_LONG).show();
     }
 
+    private void publishOpen(String name, String mime, byte[] data) {
+        String type = mime;
+        if ((type == null || type.isEmpty() || "application/octet-stream".equals(type)) && name.toLowerCase().endsWith(".pdf")) {
+            type = "application/pdf";
+        }
+        if (type == null || type.isEmpty()) type = "application/octet-stream";
+        File dir = new File(getCacheDir(), "opens");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            Toast.makeText(this, "Could not open " + name, Toast.LENGTH_LONG).show();
+            return;
+        }
+        File file = new File(dir, System.currentTimeMillis() + "-" + safeName(name));
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(data);
+        } catch (IOException error) {
+            Toast.makeText(this, "Could not open " + name, Toast.LENGTH_LONG).show();
+            return;
+        }
+        Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+        Intent view = new Intent(Intent.ACTION_VIEW);
+        view.setDataAndType(uri, type);
+        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        List<ResolveInfo> handlers = getPackageManager().queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY);
+        for (ResolveInfo info : handlers) {
+            grantUriPermission(info.activityInfo.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }
+        try {
+            Intent chooser = Intent.createChooser(view, "Open");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(chooser);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, "No app can open " + name, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private static String safeName(String name) {
         String cleaned = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
         if (cleaned.isEmpty()) return "fieldbook.bin";
@@ -649,6 +694,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void beginSave(String name, String mime) {
             synchronized (MainActivity.this) {
+                openAfterSave = false;
+                saveName = safeName(name);
+                saveMime = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
+                saveBuffer = new ByteArrayOutputStream();
+            }
+        }
+
+        @JavascriptInterface
+        public void beginOpen(String name, String mime) {
+            synchronized (MainActivity.this) {
+                openAfterSave = true;
                 saveName = safeName(name);
                 saveMime = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
                 saveBuffer = new ByteArrayOutputStream();
@@ -669,13 +725,19 @@ public class MainActivity extends Activity {
             final byte[] data;
             final String name;
             final String mime;
+            final boolean open;
             synchronized (MainActivity.this) {
                 data = saveBuffer == null ? new byte[0] : saveBuffer.toByteArray();
                 name = saveName;
                 mime = saveMime;
+                open = openAfterSave;
                 saveBuffer = null;
+                openAfterSave = false;
             }
-            runOnUiThread(() -> publishSave(name, mime, data));
+            runOnUiThread(() -> {
+                if (open) publishOpen(name, mime, data);
+                else publishSave(name, mime, data);
+            });
         }
 
         @JavascriptInterface

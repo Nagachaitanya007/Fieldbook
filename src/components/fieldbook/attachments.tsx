@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, lazy, Suspense, type ReactNode } from "react";
 import {
   Camera,
   Circle,
@@ -17,7 +17,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { db } from "@/fieldbook/db";
 import { formatBytes } from "@/fieldbook/format";
-import { inPhoneApp, capturePhoto, pickFiles, saveBlob } from "@/fieldbook/save-file";
+import { inPhoneApp, capturePhoto, openBlob, pickFiles, saveBlob } from "@/fieldbook/save-file";
 import { assertVideoLength, bytesOk, pickVideoMime, readImageText } from "@/fieldbook/media";
 import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment } from "@/fieldbook/types";
@@ -25,6 +25,8 @@ import { VIDEO_MAX_SEC } from "@/fieldbook/types";
 import { Button, Modal, fieldClass, iconBtn } from "./ui";
 import { VoiceRecorder } from "./voice";
 import { ClipPlayer } from "./media-player";
+
+const PdfView = lazy(() => import("./pdf-view").then((mod) => ({ default: mod.PdfView })));
 
 function useBlobUrl(blobId: string | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
@@ -162,6 +164,10 @@ function isPdf(row: Attachment) {
   return row.mime === "application/pdf" || row.name.toLowerCase().endsWith(".pdf");
 }
 
+function bytesLookLikePdf(bytes: Uint8Array) {
+  return bytes.length >= 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+}
+
 function isImageFile(row: Attachment) {
   return row.mime.startsWith("image/");
 }
@@ -177,6 +183,24 @@ function FileCard({ row }: { row: Attachment }) {
   const remove = useFieldbook((state) => state.removeAttachment);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [sniffedPdf, setSniffedPdf] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setSniffedPdf(false);
+      return;
+    }
+    if (!row.blobId || isPdf(row) || isImageFile(row) || isTextFile(row)) return;
+    let dead = false;
+    void db.getBlob(row.blobId).then(async (blob) => {
+      if (!blob || dead) return;
+      const head = new Uint8Array(await blob.slice(0, 5).arrayBuffer());
+      if (!dead && bytesLookLikePdf(head)) setSniffedPdf(true);
+    });
+    return () => {
+      dead = true;
+    };
+  }, [open, row]);
 
   useEffect(() => {
     if (!open || !row.blobId || !isTextFile(row)) return;
@@ -224,25 +248,40 @@ function FileCard({ row }: { row: Attachment }) {
         <Modal title={row.name} wide onClose={() => setOpen(false)}>
           {isImageFile(row) && url ? (
             <img src={url} alt={row.name} className="max-h-[70dvh] w-full object-contain" />
-          ) : isPdf(row) && url ? (
-            <iframe title={row.name} src={url} className="h-[70dvh] w-full rounded-md border border-line bg-sheet" />
+          ) : (isPdf(row) || sniffedPdf) && row.blobId ? (
+            <Suspense fallback={<p className="text-sm text-muted">Opening the PDF…</p>}>
+              <PdfView blobId={row.blobId} />
+            </Suspense>
           ) : isTextFile(row) ? (
             <pre className="max-h-[70dvh] overflow-auto whitespace-pre-wrap text-sm">{text || "Reading…"}</pre>
           ) : (
             <div>
-              <p className="text-pretty text-muted">This file can’t be shown here. Open it in a new tab, or download it.</p>
+              <p className="text-pretty text-muted">This file can’t be drawn in the note. Download it, or open it in another app.</p>
               {url ? (
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <a className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-fg" href={url} target="_blank" rel="noreferrer">
-                    Open
-                  </a>
+                  {inPhoneApp() ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-fg"
+                      onClick={() => {
+                        void fetch(url)
+                          .then((res) => res.blob())
+                          .then((blob) => openBlob(blob, row.name));
+                      }}
+                    >
+                      Open
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="inline-flex min-h-11 items-center rounded-md bg-sunken px-4 font-medium"
                     onClick={() => {
                       void fetch(url)
                         .then((res) => res.blob())
-                        .then((blob) => saveBlob(blob, row.name));
+                        .then((blob) => saveBlob(blob, row.name))
+                        .then((onPhone) => {
+                          if (onPhone) useFieldbook.getState().setBanner(`Saved ${row.name} in Downloads.`);
+                        });
                     }}
                   >
                     Download

@@ -5,6 +5,7 @@ type AndroidFiles = {
   pick(accept: string, id: string): void;
   pickMany?(accept: string, id: string, multiple: boolean): void;
   capturePhoto?(id: string): void;
+  beginOpen?(name: string, mime: string): void;
   startGoogleSignIn?: () => void;
   signOutGoogle?: () => void;
   pullNotes?: () => string;
@@ -56,6 +57,19 @@ export async function saveBlob(blob: Blob, filename: string): Promise<boolean> {
   }
   const bytes = new Uint8Array(await blob.arrayBuffer());
   bridge.beginSave(filename, blob.type || "application/octet-stream");
+  const size = 24_000;
+  for (let i = 0; i < bytes.length; i += size) bridge.appendSave(chunkBase64(bytes.subarray(i, i + size)));
+  if (bytes.length === 0) bridge.appendSave("");
+  bridge.finishSave();
+  return true;
+}
+
+/** Hand a file to another app on the phone. Returns false when this is a browser. */
+export async function openBlob(blob: Blob, filename: string): Promise<boolean> {
+  const bridge = typeof window !== "undefined" ? window.FieldbookAndroid : undefined;
+  if (!bridge?.beginOpen) return false;
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  bridge.beginOpen(filename, blob.type || "application/octet-stream");
   const size = 24_000;
   for (let i = 0; i < bytes.length; i += size) bridge.appendSave(chunkBase64(bytes.subarray(i, i + size)));
   if (bytes.length === 0) bridge.appendSave("");
