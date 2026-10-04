@@ -1,13 +1,10 @@
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { BackLink, Button, fieldClass } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
 import { inPhoneApp, pickFile, saveBlob } from "@/fieldbook/save-file";
-import { googleSignIn, phoneGoogle, pullAccountPacket, pushAccountPacket, readGoogleAccount, signOutGoogle, type GoogleAccount } from "@/fieldbook/google-account";
 import { useTheme } from "@/fieldbook/theme";
 import type { SyncPacket } from "@/fieldbook/types";
-import { signIn } from "@/lib/auth/client";
-import { SignInGate, UserButton } from "@/lib/auth/gates";
 
 export const Route = createFileRoute("/_app/settings")({
   component: SettingsPage,
@@ -21,26 +18,14 @@ function SettingsPage() {
   const importZipFile = useFieldbook((state) => state.importZipFile);
   const syncPacket = useFieldbook((state) => state.syncPacket);
   const importSync = useFieldbook((state) => state.importSync);
-  const syncAccount = useFieldbook((state) => state.syncAccount);
   const setBanner = useFieldbook((state) => state.setBanner);
   const [pin, setPinValue] = useState("");
   const [confirm, setConfirm] = useState("");
   const [current, setCurrent] = useState("");
   const [message, setMessage] = useState("");
-  const [syncing, setSyncing] = useState(false);
   const zipRef = useRef<HTMLInputElement>(null);
   const syncRef = useRef<HTMLInputElement>(null);
   const { choice, choose } = useTheme();
-  const [google, setGoogle] = useState<GoogleAccount | null>(null);
-  const [phone, setPhone] = useState(false);
-
-  useEffect(() => {
-    setPhone(phoneGoogle());
-    setGoogle(readGoogleAccount());
-    const refresh = () => setGoogle(readGoogleAccount());
-    window.addEventListener("fieldbook-account", refresh);
-    return () => window.removeEventListener("fieldbook-account", refresh);
-  }, []);
 
   async function savePin() {
     if (!/^\d{4,8}$/.test(pin) || pin !== confirm) {
@@ -80,28 +65,6 @@ function SettingsPage() {
     zipRef.current?.click();
   }
 
-  async function syncPhone() {
-    setSyncing(true);
-    try {
-      const remote = pullAccountPacket();
-      let conflicts = 0;
-      if (remote) {
-        const result = await importSync(JSON.parse(remote) as SyncPacket);
-        conflicts = result.conflicts;
-      }
-      pushAccountPacket(JSON.stringify(syncPacket()));
-      setBanner(
-        conflicts
-          ? `${conflicts} field${conflicts === 1 ? "" : "s"} need a choice.`
-          : "Synced notes for this Google account on this phone.",
-      );
-    } catch (error: unknown) {
-      setBanner(error instanceof Error ? error.message : "Could not sync.");
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   async function choosePacket() {
     if (inPhoneApp()) {
       const file = await pickFile("application/json");
@@ -128,7 +91,7 @@ function SettingsPage() {
         <BackLink />
         <h1 className="font-semibold text-3xl">Settings</h1>
       </header>
-      <p className="mt-3 text-pretty text-muted">Notes stay on this device. Photos and voice stay here too. Sign in with Google when you are online to keep a copy of the words for that account.</p>
+      <p className="mt-3 text-pretty text-muted">Fieldbook stays on this device. Notes, photos, and voice clips are not uploaded.</p>
 
       <section className="mt-8 border-t border-line pt-6">
         <h2 className="font-semibold text-2xl">Appearance</h2>
@@ -240,71 +203,8 @@ function SettingsPage() {
       <section className="mt-8 border-t border-line pt-6">
         <h2 className="font-semibold text-2xl">Google account</h2>
         <p className="mt-2 text-pretty text-muted">
-          Optional. Fieldbook still works on this device if you never sign in. When you are online, Continue with Google signs this phone or computer into your Google account. Sync keeps a copy of the words, checklist, and captions for that account. Photos and voice stay on the device. If the same field changed in two places, both versions are kept and you choose.
+          Coming back later. This version does not sign in with Google. Notes stay on this device. Use Export zip or Download packet to move them to another copy.
         </p>
-        <div className="mt-4 space-y-3">
-          {phone && google ? (
-              <>
-                <p className="text-pretty">Signed in as {google.name || google.email}{google.email && google.name ? ` · ${google.email}` : ""}</p>
-                <Button
-                  variant="primary"
-                  disabled={syncing}
-                  onClick={() => void syncPhone()}
-                >
-                  {syncing ? "Syncing…" : "Sync now"}
-                </Button>
-                <Button
-                  onClick={() => {
-                    signOutGoogle();
-                    setGoogle(null);
-                  }}
-                >
-                  Sign out
-                </Button>
-              </>
-          ) : (
-            <SignInGate
-              fallback={
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    if (phoneGoogle()) {
-                      void googleSignIn()
-                        .then((account) => {
-                          if (account) setBanner(`Signed in as ${account.email || account.name}.`);
-                        })
-                        .catch((error: unknown) => {
-                          setBanner(error instanceof Error ? error.message : "Could not sign in with Google.");
-                        });
-                      return;
-                    }
-                    void signIn("grok-google", { callbackURL: "/settings" }).catch((error: unknown) => {
-                      setBanner(error instanceof Error ? error.message : "Could not start Google sign-in.");
-                    });
-                  }}
-                >
-                  Continue with Google
-                </Button>
-              }
-            >
-              <UserButton />
-              <Button
-                variant="primary"
-                disabled={syncing}
-                onClick={() => {
-                  setSyncing(true);
-                  void syncAccount()
-                    .catch((error: unknown) => {
-                      setBanner(error instanceof Error ? error.message : "Could not sync.");
-                    })
-                    .finally(() => setSyncing(false));
-                }}
-              >
-                {syncing ? "Syncing…" : "Sync now"}
-              </Button>
-            </SignInGate>
-          )}
-        </div>
       </section>
 
       <section className="mt-8 border-t border-line pt-6">

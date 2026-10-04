@@ -8,6 +8,7 @@ import {
   FileText,
   ImagePlus,
   Link2,
+  Mic,
   Plus,
   RotateCw,
   Trash2,
@@ -22,7 +23,8 @@ import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment } from "@/fieldbook/types";
 import { VIDEO_MAX_SEC } from "@/fieldbook/types";
 import { Button, Modal, fieldClass, iconBtn } from "./ui";
-import { VoiceHold } from "./voice";
+import { VoiceRecorder } from "./voice";
+import { ClipPlayer } from "./media-player";
 
 function useBlobUrl(blobId: string | null): string | null {
   const [url, setUrl] = useState<string | null>(null);
@@ -109,7 +111,13 @@ function VoiceCard({ row }: { row: Attachment }) {
   return (
     <article className="rounded-lg border border-line bg-card p-3">
       <p className="text-sm font-medium">Voice</p>
-      {url ? <audio controls src={url} className="mt-2 w-full" /> : null}
+      {url ? (
+        <div className="mt-2">
+          <ClipPlayer src={url} kind="audio" />
+        </div>
+      ) : (
+        <p className="mt-2 text-sm text-muted">Loading the voice note…</p>
+      )}
       <label className="mt-3 block text-sm text-muted" htmlFor={`tr-${row.id}`}>
         Transcript
       </label>
@@ -131,13 +139,21 @@ function VideoCard({ row }: { row: Attachment }) {
   const url = useBlobUrl(row.blobId);
   const remove = useFieldbook((state) => state.removeAttachment);
   return (
-    <article className="rounded-lg border border-line bg-card p-3">
-      <p className="text-sm font-medium">Video</p>
-      {url ? <video controls playsInline src={url} className="mt-2 max-h-80 w-full rounded-md bg-ink" /> : null}
-      <p className="mt-2 text-sm text-muted">Playback only. Clips stay under 60 seconds.</p>
-      <button type="button" className={`${iconBtn} text-danger`} aria-label="Remove video" onClick={() => void remove(row.id)}>
-        <Trash2 />
-      </button>
+    <article className="overflow-hidden rounded-lg border border-line bg-card">
+      <p className="px-3 pt-3 text-sm font-medium">Video</p>
+      {url ? (
+        <div className="mt-2">
+          <ClipPlayer src={url} kind="video" />
+        </div>
+      ) : (
+        <p className="px-3 py-6 text-sm text-muted">Loading the video…</p>
+      )}
+      <div className="flex items-center justify-between px-3 pb-2">
+        <p className="text-sm text-muted">Short clip, under 60 seconds.</p>
+        <button type="button" className={`${iconBtn} text-danger`} aria-label="Remove video" onClick={() => void remove(row.id)}>
+          <Trash2 />
+        </button>
+      </div>
     </article>
   );
 }
@@ -291,10 +307,12 @@ export function AttachmentList({
   const videoRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
   const [recording, setRecording] = useState(false);
+  const [pendingVideo, setPendingVideo] = useState<{ url: string; blob: Blob; mime: string } | null>(null);
   const previewRef = useRef<HTMLVideoElement>(null);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -348,17 +366,40 @@ export function AttachmentList({
     setRecording(false);
     if (previewRef.current) previewRef.current.srcObject = null;
     if (!blob.size) return;
-    await add({
-      noteId,
-      kind: "video",
-      name: mime.includes("mp4") ? "clip.mp4" : "clip.webm",
-      mime,
-      blob,
-      durationMs: Math.min(VIDEO_MAX_SEC, 60) * 1000,
+    const url = URL.createObjectURL(blob);
+    setPendingVideo((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return { url, blob, mime };
     });
   }
 
+  function discardVideo() {
+    if (stopTimer.current) window.clearTimeout(stopTimer.current);
+    const media = recorder.current;
+    if (media) {
+      if (media.state !== "inactive") media.stop();
+      media.stream.getTracks().forEach((track) => track.stop());
+      recorder.current = null;
+    }
+    setRecording(false);
+    if (previewRef.current) previewRef.current.srcObject = null;
+    setPendingVideo((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return null;
+    });
+  }
+
+  function closeAdd() {
+    discardVideo();
+    setVoiceOpen(false);
+    setAddOpen(false);
+  }
+
   async function startVideo() {
+    setPendingVideo((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return null;
+    });
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
       if (previewRef.current) previewRef.current.srcObject = stream;
@@ -440,14 +481,10 @@ export function AttachmentList({
       <input ref={videoRef} className="sr-only" tabIndex={-1} type="file" accept="video/*" onChange={(event) => void addFiles(event.target.files, "video")} />
       <input ref={fileRef} className="sr-only" tabIndex={-1} type="file" multiple onChange={(event) => void addFiles(event.target.files)} />
       {addOpen ? (
-        <Modal title="Add to this note" onClose={() => setAddOpen(false)}>
-          {recording ? <p className="pb-2 text-sm">Recording. Stops at 60 seconds.</p> : null}
-          <video ref={previewRef} autoPlay muted playsInline className={recording ? "mb-3 max-h-40 w-full rounded-lg bg-ink" : "hidden"} />
-          <div className="space-y-1">
-            <VoiceHold
-              menu
-              label="Hold to talk"
-              onClip={async (blob, transcript, mime) => {
+        <Modal title={voiceOpen ? "Voice note" : pendingVideo ? "Video" : "Add to this note"} onClose={closeAdd}>
+          {voiceOpen ? (
+            <VoiceRecorder
+              onKeep={async (blob, transcript, mime) => {
                 await add({
                   noteId,
                   kind: "voice",
@@ -456,35 +493,77 @@ export function AttachmentList({
                   blob,
                   transcript,
                 });
+                setVoiceOpen(false);
                 setAddOpen(false);
               }}
             />
-            <button type="button" className="menu-row" onClick={() => cameraRef.current?.click()}>
-              <Camera className="size-5" aria-hidden="true" /> Camera
-            </button>
-            <button type="button" className="menu-row" onClick={() => photoRef.current?.click()}>
-              <ImagePlus className="size-5" aria-hidden="true" /> Photo
-            </button>
-            <button type="button" className="menu-row" onClick={() => videoRef.current?.click()}>
-              <Video className="size-5" aria-hidden="true" /> Video
-            </button>
-            <button type="button" className="menu-row" onClick={() => void (recording ? stopVideo() : startVideo())}>
-              <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop recording" : "Record a video"}
-            </button>
-            <button type="button" className="menu-row" onClick={() => fileRef.current?.click()}>
-              <FileText className="size-5" aria-hidden="true" /> File
-            </button>
-            <button
-              type="button"
-              className="menu-row"
-              onClick={() => {
-                setAddOpen(false);
-                setLinkOpen(true);
-              }}
-            >
-              <Link2 className="size-5" aria-hidden="true" /> Link
-            </button>
-          </div>
+          ) : pendingVideo ? (
+            <div>
+              <ClipPlayer src={pendingVideo.url} kind="video" />
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const clip = pendingVideo;
+                    setPendingVideo(null);
+                    setAddOpen(false);
+                    void add({
+                      noteId,
+                      kind: "video",
+                      name: clip.mime.includes("mp4") ? "clip.mp4" : "clip.webm",
+                      mime: clip.mime,
+                      blob: clip.blob,
+                      durationMs: null,
+                    });
+                    window.setTimeout(() => URL.revokeObjectURL(clip.url), 500);
+                  }}
+                >
+                  Keep video
+                </Button>
+                <Button onClick={discardVideo}>Record again</Button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className={recording ? "mb-3 overflow-hidden rounded-lg border border-line bg-sunken" : "hidden"}>
+                <video ref={previewRef} autoPlay muted playsInline className="aspect-video w-full object-cover" />
+                <p className="flex items-center gap-2 px-3 py-2 text-sm font-medium">
+                  <span className="size-2 rounded-full bg-danger" aria-hidden="true" />
+                  Recording. Stops at 60 seconds.
+                </p>
+              </div>
+              <div className="space-y-1">
+                <button type="button" className="menu-row" onClick={() => setVoiceOpen(true)} disabled={recording}>
+                  <Mic className="size-5" aria-hidden="true" /> Voice note
+                </button>
+                <button type="button" className="menu-row" onClick={() => cameraRef.current?.click()}>
+                  <Camera className="size-5" aria-hidden="true" /> Camera
+                </button>
+                <button type="button" className="menu-row" onClick={() => photoRef.current?.click()}>
+                  <ImagePlus className="size-5" aria-hidden="true" /> Photo
+                </button>
+                <button type="button" className="menu-row" onClick={() => videoRef.current?.click()}>
+                  <Video className="size-5" aria-hidden="true" /> Video
+                </button>
+                <button type="button" className="menu-row" onClick={() => void (recording ? stopVideo() : startVideo())}>
+                  <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop recording" : "Record a video"}
+                </button>
+                <button type="button" className="menu-row" onClick={() => fileRef.current?.click()}>
+                  <FileText className="size-5" aria-hidden="true" /> File
+                </button>
+                <button
+                  type="button"
+                  className="menu-row"
+                  onClick={() => {
+                    closeAdd();
+                    setLinkOpen(true);
+                  }}
+                >
+                  <Link2 className="size-5" aria-hidden="true" /> Link
+                </button>
+              </div>
+            </>
+          )}
         </Modal>
       ) : null}
       {linkOpen ? (
