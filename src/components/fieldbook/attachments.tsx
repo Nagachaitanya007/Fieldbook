@@ -16,6 +16,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { db } from "@/fieldbook/db";
 import { formatBytes } from "@/fieldbook/format";
+import { saveBlob } from "@/fieldbook/save-file";
 import { assertVideoLength, bytesOk, pickVideoMime, readImageText } from "@/fieldbook/media";
 import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment } from "@/fieldbook/types";
@@ -184,10 +185,21 @@ function FileCard({ row }: { row: Attachment }) {
         </span>
       </button>
       {url ? (
-        <a className="grid size-12 place-items-center rounded-md" href={url} download={row.name}>
-          <span className="sr-only">Download</span>
+        <button
+          type="button"
+          className="grid size-12 place-items-center rounded-md"
+          aria-label="Download"
+          onClick={() => {
+            void fetch(url)
+              .then((res) => res.blob())
+              .then((blob) => saveBlob(blob, row.name))
+              .then((onPhone) => {
+                if (onPhone) useFieldbook.getState().setBanner(`Saved ${row.name} in Downloads.`);
+              });
+          }}
+        >
           <Download aria-hidden="true" />
-        </a>
+        </button>
       ) : null}
       <button type="button" className={iconBtn} aria-label="Remove file" onClick={() => void remove(row.id)}>
         <Trash2 />
@@ -208,9 +220,17 @@ function FileCard({ row }: { row: Attachment }) {
                   <a className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-fg" href={url} target="_blank" rel="noreferrer">
                     Open
                   </a>
-                  <a className="inline-flex min-h-11 items-center rounded-md bg-sunken px-4 font-medium" href={url} download={row.name}>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-md bg-sunken px-4 font-medium"
+                    onClick={() => {
+                      void fetch(url)
+                        .then((res) => res.blob())
+                        .then((blob) => saveBlob(blob, row.name));
+                    }}
+                  >
                     Download
-                  </a>
+                  </button>
                 </div>
               ) : null}
             </div>

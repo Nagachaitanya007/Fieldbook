@@ -3,13 +3,19 @@ package app.fieldbook;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -18,12 +24,20 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Toast;
 import androidx.core.content.FileProvider;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private static final String ORIGIN = "https://app.fieldbook.local";
@@ -32,6 +46,7 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 3;
     private static final int REQ_PHOTO = 4;
     private static final int REQ_VIDEO = 5;
+    private static final int REQ_PICK = 6;
 
     private WebView webView;
     private PermissionRequest pendingWeb;
@@ -39,6 +54,11 @@ public class MainActivity extends Activity {
     private Uri cameraOutput;
     private boolean asked;
     private boolean requesting;
+    private String pendingPickId;
+    private final Map<String, Picked> pickedFiles = new HashMap<>();
+    private ByteArrayOutputStream saveBuffer;
+    private String saveName = "fieldbook.bin";
+    private String saveMime = "application/octet-stream";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -53,7 +73,23 @@ public class MainActivity extends Activity {
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
+        webView.addJavascriptInterface(new FilesBridge(), "FieldbookAndroid");
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null || "app.fieldbook.local".equals(uri.getHost())) return false;
+                if (request.isForMainFrame() && ("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (ActivityNotFoundException ignored) {
+                        /* no browser */
+                    }
+                    return true;
+                }
+                return false;
+            }
+
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 if (request.getUrl() == null || !ORIGIN.equals(request.getUrl().getScheme() + "://" + request.getUrl().getHost())) {
@@ -61,8 +97,12 @@ public class MainActivity extends Activity {
                 }
                 String path = request.getUrl().getPath();
                 if (path == null || path.isEmpty() || "/".equals(path)) path = "/index.html";
+                if (path.startsWith("/__picked/")) return servePicked(path.substring("/__picked/".length()));
                 boolean navigate = request.isForMainFrame() && !path.contains(".");
-                return open(path, navigate);
+                WebResourceResponse found = open(path, navigate);
+                if (found != null) return found;
+                if (navigate) return open("/index.html", false);
+                return notFound();
             }
         });
         webView.setWebChromeClient(new WebChromeClient() {
@@ -214,7 +254,9 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_VIDEO) {
             Uri uri = data == null ? null : data.getData();
             receiveUpload(resultCode == RESULT_OK && uri != null ? new Uri[] {uri} : null);
+            return;
         }
+        if (requestCode == REQ_PICK) finishPick(resultCode == RESULT_OK && data != null ? data.getData() : null);
     }
 
     private void receiveUpload(Uri[] uris) {
@@ -259,6 +301,189 @@ public class MainActivity extends Activity {
         if (name.endsWith(".wasm")) return "application/wasm";
         if (name.endsWith(".webmanifest")) return "application/manifest+json";
         return "application/octet-stream";
+    }
+
+    private WebResourceResponse notFound() {
+        WebResourceResponse response = new WebResourceResponse(
+            "application/json",
+            "utf-8",
+            new ByteArrayInputStream("{\"ok\":false}".getBytes(StandardCharsets.UTF_8))
+        );
+        response.setStatusCodeAndReasonPhrase(404, "Not Found");
+        return response;
+    }
+
+    private WebResourceResponse servePicked(String id) {
+        Picked picked;
+        synchronized (pickedFiles) {
+            picked = pickedFiles.remove(id);
+        }
+        if (picked == null) return notFound();
+        WebResourceResponse response = new WebResourceResponse(picked.mime, null, new ByteArrayInputStream(picked.bytes));
+        response.setStatusCodeAndReasonPhrase(200, "OK");
+        return response;
+    }
+
+    private void startPick(String id) {
+        pendingPickId = id;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_PICK);
+        } catch (ActivityNotFoundException error) {
+            deliverPick(id, null, "", "");
+        }
+    }
+
+    private void finishPick(Uri uri) {
+        final String id = pendingPickId;
+        pendingPickId = null;
+        if (id == null) return;
+        if (uri == null) {
+            deliverPick(id, null, "", "");
+            return;
+        }
+        final int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        try {
+            getContentResolver().takePersistableUriPermission(uri, flags);
+        } catch (SecurityException ignored) {
+            /* temporary grant is enough */
+        }
+        new Thread(() -> {
+            try {
+                byte[] bytes = readUri(uri);
+                String name = displayName(uri);
+                String mime = getContentResolver().getType(uri);
+                if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+                synchronized (pickedFiles) {
+                    pickedFiles.put(id, new Picked(bytes, mime));
+                }
+                deliverPick(id, ORIGIN + "/__picked/" + id, name, mime);
+            } catch (IOException error) {
+                deliverPick(id, null, "", "");
+            }
+        }).start();
+    }
+
+    private byte[] readUri(Uri uri) throws IOException {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new IOException("empty");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                total += n;
+                if (total > 40 * 1024 * 1024) throw new IOException("too large");
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private String displayName(Uri uri) {
+        try (android.database.Cursor cursor = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) return name;
+            }
+        } catch (RuntimeException ignored) {
+            /* fall through */
+        }
+        return "import";
+    }
+
+    private void deliverPick(String id, String url, String name, String mime) {
+        String js = "window.__fieldbookPicked&&window.__fieldbookPicked("
+            + JSONObject.quote(id) + ","
+            + (url == null ? "null" : JSONObject.quote(url)) + ","
+            + JSONObject.quote(name) + ","
+            + JSONObject.quote(mime) + ")";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void publishSave(String name, String mime, byte[] data) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            ContentValues values = new ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri uri = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (uri != null) {
+                try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                    if (out == null) throw new IOException("no stream");
+                    out.write(data);
+                } catch (IOException error) {
+                    Toast.makeText(this, "Could not save " + name, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                values.clear();
+                values.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                getContentResolver().update(uri, values, null, null);
+                Toast.makeText(this, "Saved " + name + " to Downloads", Toast.LENGTH_LONG).show();
+                return;
+            }
+        }
+        Toast.makeText(this, "Could not save " + name, Toast.LENGTH_LONG).show();
+    }
+
+    private static String safeName(String name) {
+        String cleaned = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|]", " ").trim();
+        if (cleaned.isEmpty()) return "fieldbook.bin";
+        return cleaned.length() > 80 ? cleaned.substring(0, 80) : cleaned;
+    }
+
+    private final class FilesBridge {
+        @JavascriptInterface
+        public void beginSave(String name, String mime) {
+            synchronized (MainActivity.this) {
+                saveName = safeName(name);
+                saveMime = mime == null || mime.isEmpty() ? "application/octet-stream" : mime;
+                saveBuffer = new ByteArrayOutputStream();
+            }
+        }
+
+        @JavascriptInterface
+        public void appendSave(String base64) {
+            if (base64 == null || base64.isEmpty()) return;
+            byte[] chunk = Base64.decode(base64, Base64.DEFAULT);
+            synchronized (MainActivity.this) {
+                if (saveBuffer != null) saveBuffer.write(chunk, 0, chunk.length);
+            }
+        }
+
+        @JavascriptInterface
+        public void finishSave() {
+            final byte[] data;
+            final String name;
+            final String mime;
+            synchronized (MainActivity.this) {
+                data = saveBuffer == null ? new byte[0] : saveBuffer.toByteArray();
+                name = saveName;
+                mime = saveMime;
+                saveBuffer = null;
+            }
+            runOnUiThread(() -> publishSave(name, mime, data));
+        }
+
+        @JavascriptInterface
+        public void pick(String accept, String id) {
+            runOnUiThread(() -> startPick(id));
+        }
+    }
+
+    private static final class Picked {
+        final byte[] bytes;
+        final String mime;
+
+        Picked(byte[] bytes, String mime) {
+            this.bytes = bytes;
+            this.mime = mime;
+        }
     }
 
     @Override

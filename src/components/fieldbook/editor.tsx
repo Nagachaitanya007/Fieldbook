@@ -12,6 +12,7 @@ import { foldChecklist, formatToday, shareText } from "@/fieldbook/format";
 import { GROCERY_CHIPS, GROCERY_SECTIONS, GROCERY_UNITS, MOODS, PACK_CHIPS, PACK_SECTIONS, noteMode } from "@/fieldbook/modes";
 import { attachmentsFor, locateHit } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
+import { saveBlob } from "@/fieldbook/save-file";
 import { bumpField, type ChecklistItem, type Note } from "@/fieldbook/types";
 
 function applyDraft(row: Note, now: number, nextTitle: string, nextBody: string) {
@@ -289,13 +290,10 @@ export function Editor({ noteId }: { noteId: string }) {
     if (!note) return;
     const text = shareText(titleDraft.current, bodyDraft.current, note, rows);
     const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
     const safe = (titleDraft.current.trim() || "note").replace(/[^\w\s-]+/g, "").trim().slice(0, 60) || "note";
-    link.href = url;
-    link.download = `${safe}.txt`;
-    link.click();
-    URL.revokeObjectURL(url);
+    void saveBlob(blob, `${safe}.txt`).then((onPhone) => {
+      if (onPhone) useFieldbook.getState().setBanner(`Saved ${safe}.txt in Downloads.`);
+    });
   }
 
   if (!ready) return <article className="min-h-dvh bg-sheet" />;

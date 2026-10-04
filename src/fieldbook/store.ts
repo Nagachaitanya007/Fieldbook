@@ -14,6 +14,7 @@ import type {
 } from "./types";
 import { TRASH_MS, blankNote, bumpField, valuesEqual, writeField, type NoteMode } from "./types";
 import { blobFromZip, exportZip, readZip } from "./zipio";
+import { saveBlob } from "./save-file";
 import { pullAccount, pushAccount } from "./account-sync";
 
 const noteWrites = new Map<string, Promise<void>>();
@@ -536,12 +537,9 @@ export const useFieldbook = create<State>((set, get) => ({
 
   downloadExport: async () => {
     const blob = await exportZip(get().notes, get().attachments);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `fieldbook-${new Date().toISOString().slice(0, 10)}.zip`;
-    link.click();
-    URL.revokeObjectURL(url);
+    const name = `fieldbook-${new Date().toISOString().slice(0, 10)}.zip`;
+    const onPhone = await saveBlob(blob, name);
+    if (onPhone) set({ banner: `Saved ${name} in Downloads.` });
   },
 
   importZipFile: async (file) => {

@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SignInGate } from "@/lib/auth/gates";
 import { signIn } from "@/lib/auth/client";
+import { inPhoneApp } from "@/fieldbook/save-file";
 
 export const Route = createFileRoute("/login")({
   component: LoginPage,
@@ -12,9 +13,16 @@ function LoginPage() {
       <div className="w-full max-w-sm">
         <h1 className="text-3xl font-bold tracking-tight">Fieldbook</h1>
         <p className="mt-2 text-pretty text-muted">
-          Sign in with Google to keep a copy of your notes. This device still works if you skip it.
+          {inPhoneApp()
+            ? "This phone copy keeps notes on the device. Google sign-in needs the Fieldbook website. You can move notes with Export zip in Settings."
+            : "Sign in with Google to keep a copy of your notes. This device still works if you skip it."}
         </p>
         <div className="mt-6">
+          {inPhoneApp() ? (
+            <Link to="/" className="inline-flex min-h-12 items-center font-medium">
+              Back to notes
+            </Link>
+          ) : (
           <SignInGate
             fallback={
               <button
@@ -31,6 +39,7 @@ function LoginPage() {
               Back to settings
             </Link>
           </SignInGate>
+          )}
         </div>
       </div>
     </main>

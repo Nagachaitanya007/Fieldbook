@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { BackLink, Button, fieldClass } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
+import { inPhoneApp, pickFile, saveBlob } from "@/fieldbook/save-file";
 import { useTheme } from "@/fieldbook/theme";
 import type { SyncPacket } from "@/fieldbook/types";
 import { signIn } from "@/lib/auth/client";
@@ -50,12 +51,42 @@ function SettingsPage() {
   function downloadPacket() {
     const packet = syncPacket();
     const blob = new Blob([JSON.stringify(packet, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "fieldbook-sync.json";
-    link.click();
-    URL.revokeObjectURL(url);
+    const name = "fieldbook-sync.json";
+    void saveBlob(blob, name).then((onPhone) => {
+      if (onPhone) setBanner(`Saved ${name} in Downloads.`);
+    });
+  }
+
+  async function chooseZip() {
+    if (inPhoneApp()) {
+      const file = await pickFile("application/zip");
+      if (!file) return;
+      await importZipFile(file).catch((error: unknown) => {
+        setBanner(error instanceof Error ? error.message : "Could not import that zip.");
+      });
+      return;
+    }
+    zipRef.current?.click();
+  }
+
+  async function choosePacket() {
+    if (inPhoneApp()) {
+      const file = await pickFile("application/json");
+      if (!file) return;
+      try {
+        const packet = JSON.parse(await file.text()) as SyncPacket;
+        const result = await importSync(packet);
+        setBanner(
+          result.conflicts
+            ? `Applied ${result.applied} notes. ${result.conflicts} field${result.conflicts === 1 ? "" : "s"} need a choice.`
+            : `Applied ${result.applied} notes.`,
+        );
+      } catch (error: unknown) {
+        setBanner(error instanceof Error ? error.message : "Could not read that packet.");
+      }
+      return;
+    }
+    syncRef.current?.click();
   }
 
   return (
@@ -155,7 +186,7 @@ function SettingsPage() {
           <Button variant="primary" onClick={() => void downloadExport()}>
             Export zip
           </Button>
-          <Button onClick={() => zipRef.current?.click()}>Import zip</Button>
+          <Button onClick={() => void chooseZip()}>Import zip</Button>
         </div>
         <input
           ref={zipRef}
@@ -179,29 +210,35 @@ function SettingsPage() {
           Optional. Fieldbook still works on this device if you never sign in. With Google, a copy of the words, checklist, and captions is kept for that account. Photos and voice stay here. If the same field changed in two places, both versions are kept and you choose.
         </p>
         <div className="mt-4 space-y-3">
-          <SignInGate
-            fallback={
-              <Button variant="primary" onClick={() => void signIn("grok-google", { callbackURL: "/settings" })}>
-                Continue with Google
-              </Button>
-            }
-          >
-            <UserButton />
-            <Button
-              variant="primary"
-              disabled={syncing}
-              onClick={() => {
-                setSyncing(true);
-                void syncAccount()
-                  .catch((error: unknown) => {
-                    setBanner(error instanceof Error ? error.message : "Could not sync.");
-                  })
-                  .finally(() => setSyncing(false));
-              }}
+          {inPhoneApp() ? (
+            <p className="text-pretty">
+              This phone copy has no account server, so Google sign-in and Sync now cannot run here. Notes stay on the phone. Use Export zip or Download packet to move them to another copy.
+            </p>
+          ) : (
+            <SignInGate
+              fallback={
+                <Button variant="primary" onClick={() => void signIn("grok-google", { callbackURL: "/settings" })}>
+                  Continue with Google
+                </Button>
+              }
             >
-              {syncing ? "Syncing…" : "Sync now"}
-            </Button>
-          </SignInGate>
+              <UserButton />
+              <Button
+                variant="primary"
+                disabled={syncing}
+                onClick={() => {
+                  setSyncing(true);
+                  void syncAccount()
+                    .catch((error: unknown) => {
+                      setBanner(error instanceof Error ? error.message : "Could not sync.");
+                    })
+                    .finally(() => setSyncing(false));
+                }}
+              >
+                {syncing ? "Syncing…" : "Sync now"}
+              </Button>
+            </SignInGate>
+          )}
         </div>
       </section>
 
@@ -212,7 +249,7 @@ function SettingsPage() {
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button onClick={downloadPacket}>Download packet</Button>
-          <Button onClick={() => syncRef.current?.click()}>Apply packet</Button>
+          <Button onClick={() => void choosePacket()}>Apply packet</Button>
         </div>
         <input
           ref={syncRef}
