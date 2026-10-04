@@ -383,23 +383,20 @@ export function Editor({ noteId }: { noteId: string }) {
         />
 
         {slice.mode === "journal" ? (
-          <div className="mt-2 flex gap-4" role="group" aria-label="Mood">
-            {MOODS.map((mood) => (
-              <button
-                key={mood}
-                type="button"
-                aria-pressed={slice.tag === mood}
-                className={`min-h-11 text-sm ${slice.tag === mood ? "font-semibold text-ink underline decoration-line decoration-2 underline-offset-8" : "text-muted"}`}
-                onClick={() =>
-                  void patchNote(noteId, (row, now) => {
-                    row.tag = bumpField(row.tag, slice.tag === mood ? "" : mood, now);
-                  })
-                }
-              >
-                {mood}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            className="mt-1 min-h-11 self-start text-left text-sm text-muted"
+            aria-label={MOODS.includes(slice.tag) ? `Mood, ${slice.tag}` : "Mood"}
+            onClick={() => {
+              const current = MOODS.includes(slice.tag) ? slice.tag : "";
+              const next = MOODS[(MOODS.indexOf(current) + 1) % MOODS.length] ?? MOODS[0];
+              void patchNote(noteId, (row, now) => {
+                row.tag = bumpField(row.tag, slice.tag === MOODS[MOODS.length - 1] ? "" : next, now);
+              });
+            }}
+          >
+            {MOODS.includes(slice.tag) ? slice.tag : "Mood"}
+          </button>
         ) : null}
 
         {slice.mode === "groceries" || slice.mode === "packing" ? (
