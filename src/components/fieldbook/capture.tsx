@@ -1,5 +1,5 @@
 import { Camera, ImagePlus, Inbox, Mic, PenLine } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Modal, fieldClass } from "@/components/fieldbook/ui";
 import { VoiceRecorder } from "@/components/fieldbook/voice";
 import { isHttpUrl } from "@/fieldbook/format";
@@ -8,7 +8,8 @@ import { capturePhoto, inPhoneApp, pickFiles } from "@/fieldbook/save-file";
 import { useFieldbook } from "@/fieldbook/store";
 import { bumpField } from "@/fieldbook/types";
 
-type Panel = "menu" | "thought" | "voice";
+type Panel = "menu" | "thought" | "voice" | "photo";
+type PendingPhoto = { file: File; url: string };
 
 export function CaptureButton() {
   const createNote = useFieldbook((state) => state.createNote);
@@ -19,21 +20,44 @@ export function CaptureButton() {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>("menu");
   const [thought, setThought] = useState("");
+  const [name, setName] = useState("");
+  const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [saving, setSaving] = useState(false);
   const photoRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const urls = useRef<string[]>([]);
+
+  useEffect(() => {
+    return () => {
+      urls.current.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, []);
+
+  function clearPhotos() {
+    urls.current.forEach((url) => URL.revokeObjectURL(url));
+    urls.current = [];
+    setPhotos([]);
+  }
 
   function close() {
     setOpen(false);
     setPanel("menu");
     setThought("");
+    setName("");
     setSaving(false);
+    clearPhotos();
+    busy.current = false;
   }
 
-  function saved() {
-    setBanner("Saved to Inbox.");
+  function saved(named: boolean) {
+    setBanner(named ? "Saved to your notes." : "Saved to Inbox.");
     close();
+  }
+
+  function begin(title: string) {
+    const named = title.trim();
+    return { note: createNote(named, !named), named: Boolean(named) };
   }
 
   async function saveThought() {
@@ -41,7 +65,7 @@ export function CaptureButton() {
     if (!value || busy.current) return;
     busy.current = true;
     setSaving(true);
-    const note = createNote("", true);
+    const { note, named } = begin(name);
     if (isHttpUrl(value)) {
       const parsed = new URL(value);
       await add({
@@ -57,20 +81,30 @@ export function CaptureButton() {
         row.body = bumpField(row.body, value, now);
       });
     }
-    saved();
+    saved(named);
   }
 
-  async function savePhotos(list: File[]) {
+  function stagePhotos(list: File[]) {
     const files = list.filter((file) => {
       if (bytesOk(file.size)) return true;
-      setBanner(`${file.name} is over 40 MB.`);
+      setBanner(`${file.name || "That photo"} is over 40 MB.`);
       return false;
     });
-    if (!files.length || busy.current) return;
+    if (!files.length) return;
+    clearPhotos();
+    const next = files.map((file) => ({ file, url: URL.createObjectURL(file) }));
+    urls.current = next.map((item) => item.url);
+    setPhotos(next);
+    setPanel("photo");
+  }
+
+  async function savePhotos() {
+    if (!photos.length || busy.current) return;
     busy.current = true;
     setSaving(true);
-    const note = createNote("", true);
-    for (const file of files) {
+    const { note, named } = begin(name);
+    for (const item of photos) {
+      const file = item.file;
       const row = await add({
         noteId: note.id,
         kind: "photo",
@@ -81,13 +115,13 @@ export function CaptureButton() {
       const read = await readImageText(file);
       if (read.text) await patchAttachment(row.id, { ocrText: read.text });
     }
-    saved();
+    saved(named);
   }
 
   async function choosePhotos() {
     if (inPhoneApp()) {
       const files = await pickFiles("image/*", true);
-      await savePhotos(files);
+      stagePhotos(files);
       return;
     }
     photoRef.current?.click();
@@ -96,11 +130,13 @@ export function CaptureButton() {
   async function takePhoto() {
     if (inPhoneApp()) {
       const file = await capturePhoto();
-      if (file) await savePhotos([file]);
+      if (file) stagePhotos([file]);
       return;
     }
     cameraRef.current?.click();
   }
+
+  const title = panel === "voice" ? "Voice note" : panel === "thought" ? "Thought" : panel === "photo" ? "Photo" : "Capture";
 
   return (
     <>
@@ -123,7 +159,7 @@ export function CaptureButton() {
         onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = "";
-          void savePhotos(files);
+          stagePhotos(files);
         }}
       />
       <input
@@ -136,28 +172,33 @@ export function CaptureButton() {
         onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
           event.target.value = "";
-          void savePhotos(files);
+          stagePhotos(files);
         }}
       />
       {open ? (
-        <Modal title={panel === "voice" ? "Voice note" : panel === "thought" ? "Thought" : "Capture"} onClose={close}>
+        <Modal title={title} onClose={close}>
           {panel === "voice" ? (
-            <VoiceRecorder
-              onKeep={async (blob, transcript, mime) => {
-                if (busy.current) return;
-                busy.current = true;
-                const note = createNote("", true);
-                await add({
-                  noteId: note.id,
-                  kind: "voice",
-                  name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
-                  mime,
-                  blob,
-                  transcript,
-                });
-                saved();
-              }}
-            />
+            <div>
+              <NameField name={name} onChange={setName} />
+              <div className="mt-4">
+                <VoiceRecorder
+                  onKeep={async (blob, transcript, mime) => {
+                    if (busy.current) return;
+                    busy.current = true;
+                    const { note, named } = begin(name);
+                    await add({
+                      noteId: note.id,
+                      kind: "voice",
+                      name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
+                      mime,
+                      blob,
+                      transcript,
+                    });
+                    saved(named);
+                  }}
+                />
+              </div>
+            </div>
           ) : panel === "thought" ? (
             <form
               onSubmit={(event) => {
@@ -165,8 +206,9 @@ export function CaptureButton() {
                 void saveThought();
               }}
             >
+              <NameField name={name} onChange={setName} />
               <textarea
-                className={`${fieldClass} min-h-32 py-3`}
+                className={`${fieldClass} mt-3 min-h-32 py-3`}
                 placeholder="A thought, a scrap, a link"
                 aria-label="Thought"
                 value={thought}
@@ -175,10 +217,45 @@ export function CaptureButton() {
               />
               <div className="mt-4 flex flex-wrap gap-2">
                 <Button variant="primary" type="submit" disabled={saving || !thought.trim()}>
-                  Save to Inbox
+                  Save
                 </Button>
                 <Button type="button" onClick={() => setPanel("menu")}>
                   Back
+                </Button>
+              </div>
+            </form>
+          ) : panel === "photo" ? (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void savePhotos();
+              }}
+            >
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {photos.map((item) => (
+                  <img
+                    key={item.url}
+                    src={item.url}
+                    alt=""
+                    className="h-28 w-28 shrink-0 rounded-lg border border-line object-cover"
+                  />
+                ))}
+              </div>
+              <div className="mt-3">
+                <NameField name={name} onChange={setName} autoFocus />
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button variant="primary" type="submit" disabled={saving}>
+                  Save
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    clearPhotos();
+                    setPanel("menu");
+                  }}
+                >
+                  Choose again
                 </Button>
               </div>
             </form>
@@ -196,11 +273,25 @@ export function CaptureButton() {
               <button type="button" className="menu-row" onClick={() => setPanel("voice")}>
                 <Mic className="size-5" aria-hidden="true" /> Voice note
               </button>
-              <p className="px-3 pt-3 text-sm text-muted">Stays in Inbox until you open it and give it a title.</p>
+              <p className="px-3 pt-3 text-sm text-muted">Name it to put it with your notes. Leave the name blank and it stays in Inbox.</p>
             </div>
           )}
         </Modal>
       ) : null}
     </>
+  );
+}
+
+function NameField({ name, onChange, autoFocus = false }: { name: string; onChange: (value: string) => void; autoFocus?: boolean }) {
+  return (
+    <input
+      className={fieldClass}
+      placeholder="Name it"
+      aria-label="Name"
+      value={name}
+      maxLength={80}
+      autoFocus={autoFocus}
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }
