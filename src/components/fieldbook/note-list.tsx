@@ -9,6 +9,7 @@ import { useFieldbook } from "@/fieldbook/store";
 import { ThemeRow, ThemeSwitch } from "@/fieldbook/theme";
 import type { Attachment, KindFilter, Note, NoteMode } from "@/fieldbook/types";
 import { Modal } from "@/components/fieldbook/ui";
+import { CaptureButton } from "@/components/fieldbook/capture";
 
 const KINDS: { id: KindFilter; label: string }[] = [
   { id: "voice", label: "Voice" },
@@ -351,7 +352,10 @@ export function NoteBoard() {
         </div>
       )}
 
-      <NewNoteButton className="fab grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
+      <div className="fab flex items-center gap-2">
+        <CaptureButton />
+        <NewNoteButton className="grid size-14 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
+      </div>
     </div>
   );
 }
@@ -412,8 +416,9 @@ export function NoteRail() {
           <p className="px-3 py-6 text-sm text-muted">{query.trim() ? "No matching notes." : "No notes"}</p>
         )}
       </div>
-      <div className="flex justify-end px-4 py-4">
-        <NewNoteButton className="grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
+      <div className="flex items-center justify-end gap-2 px-4 py-4">
+        <CaptureButton />
+        <NewNoteButton className="grid size-14 shrink-0 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
       </div>
     </div>
   );

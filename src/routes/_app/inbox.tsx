@@ -52,7 +52,7 @@ function InboxPage() {
           ))}
         </ul>
       ) : (
-        <EmptyCopy title="No captures." body="Paste or drop something while no note is open, and it lands here untitled." />
+        <EmptyCopy title="No captures." body="Use Capture on the notes screen. A thought, photo, or voice note lands here untitled." />
       )}
     </main>
   );
