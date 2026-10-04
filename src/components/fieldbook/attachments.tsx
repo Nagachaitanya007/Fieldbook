@@ -17,7 +17,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { db } from "@/fieldbook/db";
 import { formatBytes } from "@/fieldbook/format";
-import { saveBlob } from "@/fieldbook/save-file";
+import { inPhoneApp, capturePhoto, pickFiles, saveBlob } from "@/fieldbook/save-file";
 import { assertVideoLength, bytesOk, pickVideoMime, readImageText } from "@/fieldbook/media";
 import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment } from "@/fieldbook/types";
@@ -318,7 +318,7 @@ export function AttachmentList({
   const chunks = useRef<Blob[]>([]);
   const stopTimer = useRef<number | null>(null);
 
-  async function addFiles(list: FileList | null, forced?: "photo" | "video" | "file") {
+  async function addFiles(list: FileList | readonly File[] | null, forced?: "photo" | "video" | "file") {
     setAddOpen(false);
     if (!list?.length) return;
     for (const file of Array.from(list)) {
@@ -439,6 +439,44 @@ export function AttachmentList({
     }
   }
 
+  function choosePhotos() {
+    if (inPhoneApp()) {
+      setAddOpen(false);
+      void pickFiles("image/*", true).then((files) => addFiles(files, "photo"));
+      return;
+    }
+    photoRef.current?.click();
+  }
+
+  function takePhoto() {
+    if (inPhoneApp()) {
+      setAddOpen(false);
+      void capturePhoto().then((file) => {
+        if (file) void addFiles([file], "photo");
+      });
+      return;
+    }
+    cameraRef.current?.click();
+  }
+
+  function chooseVideos() {
+    if (inPhoneApp()) {
+      setAddOpen(false);
+      void pickFiles("video/*", false).then((files) => addFiles(files, "video"));
+      return;
+    }
+    videoRef.current?.click();
+  }
+
+  function chooseFiles() {
+    if (inPhoneApp()) {
+      setAddOpen(false);
+      void pickFiles("*/*", true).then((files) => addFiles(files));
+      return;
+    }
+    fileRef.current?.click();
+  }
+
   const photos = rows.filter((row) => row.kind === "photo");
   const rest = rows.filter((row) => row.kind !== "photo");
 
@@ -536,19 +574,19 @@ export function AttachmentList({
                 <button type="button" className="menu-row" onClick={() => setVoiceOpen(true)} disabled={recording}>
                   <Mic className="size-5" aria-hidden="true" /> Voice note
                 </button>
-                <button type="button" className="menu-row" onClick={() => cameraRef.current?.click()}>
+                <button type="button" className="menu-row" onClick={takePhoto}>
                   <Camera className="size-5" aria-hidden="true" /> Camera
                 </button>
-                <button type="button" className="menu-row" onClick={() => photoRef.current?.click()}>
+                <button type="button" className="menu-row" onClick={choosePhotos}>
                   <ImagePlus className="size-5" aria-hidden="true" /> Photo
                 </button>
-                <button type="button" className="menu-row" onClick={() => videoRef.current?.click()}>
+                <button type="button" className="menu-row" onClick={chooseVideos}>
                   <Video className="size-5" aria-hidden="true" /> Video
                 </button>
                 <button type="button" className="menu-row" onClick={() => void (recording ? stopVideo() : startVideo())}>
                   <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop recording" : "Record a video"}
                 </button>
-                <button type="button" className="menu-row" onClick={() => fileRef.current?.click()}>
+                <button type="button" className="menu-row" onClick={chooseFiles}>
                   <FileText className="size-5" aria-hidden="true" /> File
                 </button>
                 <button

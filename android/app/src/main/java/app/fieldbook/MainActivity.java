@@ -3,10 +3,13 @@ package app.fieldbook;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -29,6 +32,7 @@ import androidx.core.content.FileProvider;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -37,6 +41,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
@@ -47,15 +52,19 @@ public class MainActivity extends Activity {
     private static final int REQ_PHOTO = 4;
     private static final int REQ_VIDEO = 5;
     private static final int REQ_PICK = 6;
+    private static final int REQ_CAPTURE = 7;
 
     private final GoogleSignIn googleSignIn = new GoogleSignIn(this);
     private WebView webView;
     private PermissionRequest pendingWeb;
     private ValueCallback<Uri[]> uploadCallback;
     private Uri cameraOutput;
+    private File cameraFile;
     private boolean asked;
     private boolean requesting;
     private String pendingPickId;
+    private boolean pendingPickList;
+    private String pendingCaptureId;
     private final Map<String, Picked> pickedFiles = new HashMap<>();
     private ByteArrayOutputStream saveBuffer;
     private String saveName = "fieldbook.bin";
@@ -198,6 +207,7 @@ public class MainActivity extends Activity {
                 pendingWeb = null;
             }
             if (code == REQ_PHOTO || code == REQ_VIDEO) receiveUpload(null);
+            if (code == REQ_CAPTURE) failCapture();
             return false;
         }
         asked = true;
@@ -218,10 +228,12 @@ public class MainActivity extends Activity {
         }
         if (!granted) {
             if (requestCode == REQ_PHOTO || requestCode == REQ_VIDEO) receiveUpload(null);
+            if (requestCode == REQ_CAPTURE) failCapture();
             return;
         }
         if (requestCode == REQ_PHOTO) launchPhoto();
         if (requestCode == REQ_VIDEO) launchVideo();
+        if (requestCode == REQ_CAPTURE) launchCapture();
     }
 
     private void launchPhoto() {
@@ -262,7 +274,15 @@ public class MainActivity extends Activity {
             receiveUpload(resultCode == RESULT_OK && uri != null ? new Uri[] {uri} : null);
             return;
         }
-        if (requestCode == REQ_PICK) finishPick(resultCode == RESULT_OK && data != null ? data.getData() : null);
+        if (requestCode == REQ_PICK) {
+            if (pendingPickList) finishPickMany(resultCode == RESULT_OK ? data : null);
+            else finishPick(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
+        }
+        if (requestCode == REQ_CAPTURE) {
+            finishCapture(resultCode, data);
+            return;
+        }
     }
 
     private void receiveUpload(Uri[] uris) {
@@ -330,16 +350,179 @@ public class MainActivity extends Activity {
         return response;
     }
 
-    private void startPick(String id) {
+    private void startPick(String id, String mime, boolean multiple, boolean asList) {
         pendingPickId = id;
+        pendingPickList = asList;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("*/*");
+        intent.setType(mime == null || mime.trim().isEmpty() ? "*/*" : mime);
+        if (multiple) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         try {
             startActivityForResult(intent, REQ_PICK);
         } catch (ActivityNotFoundException error) {
-            deliverPick(id, null, "", "");
+            pendingPickId = null;
+            pendingPickList = false;
+            if (asList) deliverMany(id, new JSONArray());
+            else deliverPick(id, null, "", "");
         }
+    }
+
+    private void finishPickMany(Intent data) {
+        final String id = pendingPickId;
+        pendingPickId = null;
+        pendingPickList = false;
+        if (id == null) return;
+        final List<Uri> uris = new ArrayList<>();
+        if (data != null && data.getClipData() != null) {
+            ClipData clip = data.getClipData();
+            for (int i = 0; i < clip.getItemCount() && uris.size() < 20; i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) uris.add(uri);
+            }
+        }
+        if (uris.isEmpty() && data != null && data.getData() != null) uris.add(data.getData());
+        if (uris.isEmpty()) {
+            deliverMany(id, new JSONArray());
+            return;
+        }
+        new Thread(() -> {
+            JSONArray items = new JSONArray();
+            for (int i = 0; i < uris.size(); i++) {
+                Uri uri = uris.get(i);
+                try {
+                    getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                } catch (SecurityException ignored) {
+                    /* the result grant is enough to read once */
+                }
+                try {
+                    byte[] bytes = readUri(uri);
+                    String mime = getContentResolver().getType(uri);
+                    if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+                    String name = displayName(uri);
+                    if (name == null || name.isEmpty() || "import".equals(name)) {
+                        if (mime.startsWith("image/")) name = "photo.jpg";
+                        else if (mime.startsWith("video/")) name = "video.mp4";
+                        else name = "file";
+                    }
+                    String child = id + "-" + i;
+                    synchronized (pickedFiles) {
+                        pickedFiles.put(child, new Picked(bytes, mime));
+                    }
+                    JSONObject item = new JSONObject();
+                    item.put("url", ORIGIN + "/__picked/" + child);
+                    item.put("name", name);
+                    item.put("mime", mime);
+                    items.put(item);
+                } catch (Exception ignored) {
+                    /* skip a file the phone would not let us read */
+                }
+            }
+            deliverMany(id, items);
+        }).start();
+    }
+
+    private void startCapture(String id) {
+        pendingCaptureId = id;
+        if (!ensure(new String[] {Manifest.permission.CAMERA}, REQ_CAPTURE)) return;
+        launchCapture();
+    }
+
+    private void failCapture() {
+        String id = pendingCaptureId;
+        pendingCaptureId = null;
+        File file = cameraFile;
+        cameraFile = null;
+        if (file != null) file.delete();
+        revokeCameraUri();
+        if (id != null) deliverPick(id, null, "", "");
+    }
+
+    private void launchCapture() {
+        try {
+            File file = new File(getCacheDir(), "fieldbook-" + System.currentTimeMillis() + ".jpg");
+            if (!file.exists() && !file.createNewFile()) {
+                failCapture();
+                return;
+            }
+            cameraFile = file;
+            cameraOutput = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent intent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_OUTPUT, cameraOutput);
+            intent.setClipData(ClipData.newUri(getContentResolver(), "photo", cameraOutput));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            List<ResolveInfo> handlers = getPackageManager().queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY);
+            for (ResolveInfo info : handlers) {
+                if (info.activityInfo == null) continue;
+                grantUriPermission(
+                    info.activityInfo.packageName,
+                    cameraOutput,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION
+                );
+            }
+            startActivityForResult(intent, REQ_CAPTURE);
+        } catch (ActivityNotFoundException | IOException error) {
+            failCapture();
+        }
+    }
+
+    private void revokeCameraUri() {
+        if (cameraOutput == null) return;
+        try {
+            revokeUriPermission(cameraOutput, Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (RuntimeException ignored) {
+            /* already gone */
+        }
+        cameraOutput = null;
+    }
+
+    private void finishCapture(int resultCode, Intent data) {
+        final String id = pendingCaptureId;
+        pendingCaptureId = null;
+        final File file = cameraFile;
+        cameraFile = null;
+        revokeCameraUri();
+        if (id == null) return;
+        if (resultCode != RESULT_OK) {
+            if (file != null) file.delete();
+            deliverPick(id, null, "", "");
+            return;
+        }
+        final Uri fallback = data == null ? null : data.getData();
+        final Bitmap thumb = data != null && data.getExtras() != null && data.getExtras().get("data") instanceof Bitmap
+            ? (Bitmap) data.getExtras().get("data")
+            : null;
+        new Thread(() -> {
+            try {
+                byte[] bytes = null;
+                String mime = "image/jpeg";
+                String name = "photo.jpg";
+                if (file != null && file.exists() && file.length() > 0) bytes = readFile(file);
+                if ((bytes == null || bytes.length == 0) && fallback != null) {
+                    bytes = readUri(fallback);
+                    String typed = getContentResolver().getType(fallback);
+                    if (typed != null && !typed.isEmpty()) mime = typed;
+                    String named = displayName(fallback);
+                    if (named != null && !named.isEmpty() && !"import".equals(named)) name = named;
+                }
+                if ((bytes == null || bytes.length == 0) && thumb != null) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    thumb.compress(Bitmap.CompressFormat.JPEG, 92, out);
+                    bytes = out.toByteArray();
+                }
+                if (bytes == null || bytes.length == 0) {
+                    deliverPick(id, null, "", "");
+                    return;
+                }
+                synchronized (pickedFiles) {
+                    pickedFiles.put(id, new Picked(bytes, mime));
+                }
+                deliverPick(id, ORIGIN + "/__picked/" + id, name, mime);
+            } catch (Exception error) {
+                deliverPick(id, null, "", "");
+            } finally {
+                if (file != null) file.delete();
+            }
+        }).start();
     }
 
     private void finishPick(Uri uri) {
@@ -372,20 +555,30 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private byte[] readFile(File file) throws IOException {
+        try (InputStream in = new FileInputStream(file)) {
+            return readStream(in);
+        }
+    }
+
     private byte[] readUri(Uri uri) throws IOException {
         try (InputStream in = getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("empty");
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int total = 0;
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                total += n;
-                if (total > 40 * 1024 * 1024) throw new IOException("too large");
-                out.write(buf, 0, n);
-            }
-            return out.toByteArray();
+            return readStream(in);
         }
+    }
+
+    private byte[] readStream(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int total = 0;
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            total += n;
+            if (total > 40 * 1024 * 1024) throw new IOException("too large");
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
     }
 
     private String displayName(Uri uri) {
@@ -398,6 +591,15 @@ public class MainActivity extends Activity {
             /* fall through */
         }
         return "import";
+    }
+
+    private void deliverMany(String id, JSONArray items) {
+        String js = "window.__fieldbookPickedMany&&window.__fieldbookPickedMany("
+            + JSONObject.quote(id) + ","
+            + JSONObject.quote(items.toString()) + ")";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
     }
 
     private void deliverPick(String id, String url, String name, String mime) {
@@ -478,7 +680,18 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void pick(String accept, String id) {
-            runOnUiThread(() -> startPick(id));
+            runOnUiThread(() -> startPick(id, "*/*", false, false));
+        }
+
+        @JavascriptInterface
+        public void pickMany(String accept, String id, boolean multiple) {
+            String type = accept == null || accept.trim().isEmpty() ? "*/*" : accept.trim();
+            runOnUiThread(() -> startPick(id, type, multiple, true));
+        }
+
+        @JavascriptInterface
+        public void capturePhoto(String id) {
+            runOnUiThread(() -> startCapture(id));
         }
 
         @JavascriptInterface

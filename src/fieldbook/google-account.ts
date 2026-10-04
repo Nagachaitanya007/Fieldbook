@@ -62,7 +62,7 @@ export function googleSignIn(): Promise<GoogleAccount | null> {
       }
     };
     try {
-      bridge.startGoogleSignIn();
+      bridge.startGoogleSignIn?.();
     } catch (error) {
       window.clearTimeout(timer);
       delete window.__fieldbookGoogleDone;
@@ -72,15 +72,15 @@ export function googleSignIn(): Promise<GoogleAccount | null> {
 }
 
 export function signOutGoogle(): void {
-  window.FieldbookAndroid?.signOutGoogle();
+  window.FieldbookAndroid?.signOutGoogle?.();
   localStorage.removeItem(KEY);
   window.dispatchEvent(new Event("fieldbook-account"));
 }
 
 export function pullAccountPacket(): string {
-  return window.FieldbookAndroid?.pullNotes() ?? "";
+  return window.FieldbookAndroid?.pullNotes?.() ?? "";
 }
 
 export function pushAccountPacket(json: string): void {
-  window.FieldbookAndroid?.pushNotes(json);
+  window.FieldbookAndroid?.pushNotes?.(json);
 }
