@@ -1,5 +1,4 @@
-import { Minus, Plus, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { type ReactNode, type RefObject, useRef, useState } from "react";
 import {
   amountLabel,
   formatQty,
@@ -17,16 +16,83 @@ import {
   type ListLine,
 } from "@/fieldbook/modes";
 
-function Chip({ pressed, label, onClick }: { pressed?: boolean; label: string; onClick: () => void }) {
+function TextChoice({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly string[];
+  value: string;
+  onChange: (next: string) => void;
+}) {
   return (
-    <button
-      type="button"
-      className={`inline-flex min-h-11 flex-1 basis-28 items-center justify-center rounded-full px-3 text-sm font-medium ${pressed ? "bg-accent text-accent-fg" : "bg-sunken text-ink"}`}
-      aria-pressed={pressed}
-      onClick={onClick}
+    <div className="flex flex-wrap gap-x-4" role="group" aria-label={label}>
+      {options.map((item) => {
+        const on = value === item;
+        return (
+          <button
+            key={item}
+            type="button"
+            aria-pressed={on}
+            className={`min-h-11 text-sm ${on ? "font-semibold text-ink underline decoration-line decoration-2 underline-offset-8" : "text-muted"}`}
+            onClick={() => onChange(item)}
+          >
+            {item}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AddLine({
+  label,
+  placeholder,
+  value,
+  onChange,
+  onSubmit,
+  extra,
+  inputRef,
+}: {
+  label: string;
+  placeholder: string;
+  value: string;
+  onChange: (next: string) => void;
+  onSubmit: () => void;
+  extra?: ReactNode;
+  inputRef?: RefObject<HTMLInputElement | null>;
+}) {
+  return (
+    <form
+      className="flex items-center gap-1 border-b border-line"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
     >
-      {label}
-    </button>
+      {extra}
+      <input
+        className="h-12 min-w-0 flex-1 bg-transparent text-lg text-ink outline-none placeholder:text-muted"
+        placeholder={placeholder}
+        aria-label={label}
+        ref={inputRef}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <button type="submit" className="min-h-12 shrink-0 px-1 text-sm text-muted disabled:opacity-40" disabled={!value.trim()}>
+        Add
+      </button>
+    </form>
+  );
+}
+
+function Mark({ done }: { done?: boolean }) {
+  return (
+    <span className="grid size-4 place-items-center rounded-full border border-muted" aria-hidden="true">
+      {done ? <span className="size-2 rounded-full bg-muted" /> : null}
+    </span>
   );
 }
 
@@ -97,108 +163,83 @@ export function ListMode({
   const atMin = parsedAmount() <= qtyMin(unit);
 
   return (
-    <div className="mt-4 flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Section">
-        {sections.map((item) => (
-          <Chip key={item} label={item} pressed={section === item} onClick={() => setSection(item)} />
-        ))}
+    <div className="mt-5 flex min-h-0 flex-1 flex-col">
+      <TextChoice label="Section" options={sections} value={section} onChange={setSection} />
+      {units?.length ? <div className="mt-1"><TextChoice label="Unit" options={units} value={unit} onChange={pickUnit} /></div> : null}
+
+      <div className="mt-3">
+        <AddLine
+          label="Add an item"
+          placeholder="Add an item"
+          value={draft}
+          onChange={setDraft}
+          onSubmit={() => add(draft, parsedAmount(), section, units ? unit : "", true)}
+          inputRef={itemRef}
+          extra={
+            <div className="flex shrink-0 items-center">
+              <button type="button" className="grid size-11 place-items-center text-lg text-muted disabled:opacity-40" aria-label="Decrease quantity" disabled={atMin} onClick={() => nudge(-1)}>
+                −
+              </button>
+              <input
+                className="w-12 bg-transparent text-center text-lg tabular-nums text-ink outline-none"
+                inputMode="decimal"
+                aria-label="Quantity"
+                value={amount}
+                onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, "").slice(0, 6))}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  itemRef.current?.focus();
+                }}
+              />
+              <button type="button" className="grid size-11 place-items-center text-lg text-muted" aria-label="Increase quantity" onClick={() => nudge(1)}>
+                +
+              </button>
+            </div>
+          }
+        />
       </div>
 
-      {units?.length ? (
-        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Unit">
-          {units.map((item) => (
-            <button
-              key={item}
-              type="button"
-              aria-pressed={unit === item}
-              className={`min-h-10 min-w-11 rounded-full px-3 text-sm font-medium ${unit === item ? "bg-accent text-accent-fg" : "bg-sunken text-ink"}`}
-              onClick={() => pickUnit(item)}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
-      ) : null}
-
-      <form
-        className="mt-3 flex items-center gap-1 rounded-full bg-sunken p-1"
-        onSubmit={(event) => {
-          event.preventDefault();
-          add(draft, parsedAmount(), section, units ? unit : "", true);
-        }}
-      >
-        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40" aria-label="Decrease quantity" disabled={atMin} onClick={() => nudge(-1)}>
-          <Minus className="size-4" />
-        </button>
-        <input
-          className="w-14 shrink-0 bg-transparent text-center text-base font-medium tabular-nums text-ink outline-none"
-          inputMode="decimal"
-          aria-label="Quantity"
-          value={amount}
-          onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, "").slice(0, 6))}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            itemRef.current?.focus();
-          }}
-        />
-        <button type="button" className="grid size-11 shrink-0 place-items-center rounded-full text-ink" aria-label="Increase quantity" onClick={() => nudge(1)}>
-          <Plus className="size-4" />
-        </button>
-        <input
-          ref={itemRef}
-          className="h-11 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-muted"
-          placeholder="Add an item"
-          aria-label="Add an item"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button type="submit" className="grid size-11 shrink-0 place-items-center rounded-full bg-accent text-accent-fg" aria-label="Add">
-          <Plus className="size-5" />
-        </button>
-      </form>
-
-      <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Suggestions">
+      <div className="mt-1 flex flex-wrap gap-x-4" role="group" aria-label="Suggestions">
         {suggestions.map((item) => (
           <button
             key={item.label}
             type="button"
-            className="inline-flex min-h-10 items-center gap-1 rounded-full bg-sunken px-3 text-sm text-ink"
+            className="min-h-11 text-sm text-muted"
             onClick={() => add(item.label, item.qty ?? parsedAmount(), item.section, item.unit ?? (units ? unit : ""))}
           >
-            <Plus className="size-3.5 text-muted" aria-hidden="true" />
             {item.label}
           </button>
         ))}
       </div>
 
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto pb-4">
-        {open.length === 0 && done.length === 0 ? <p className="mt-6 text-sm text-muted">Nothing yet. Tap a suggestion, or type one in.</p> : null}
+      <div className="mt-1 min-h-0 flex-1 overflow-y-auto pb-4">
+        {open.length === 0 && done.length === 0 ? <p className="mt-6 text-lg text-muted">Nothing yet.</p> : null}
         {sections.map((name) => {
           const rows = open.filter((line) => line.section === name);
           if (!rows.length) return null;
           return (
             <section key={name}>
-              <h2 className="mt-5 text-sm font-semibold text-muted">{name}</h2>
+              <h2 className="mt-6 text-sm text-muted">{name}</h2>
               {rows.map((line) => (
-                <div key={line.id} className="flex items-center gap-1 border-b border-line">
+                <div key={line.id} className="flex items-center border-b border-line">
                   <button
                     type="button"
                     className="grid size-11 shrink-0 place-items-center"
                     aria-label={`Got ${line.text}`}
                     onClick={() => commit(lines.map((item) => (item.id === line.id ? { ...item, done: true } : item)))}
                   >
-                    <span className="size-6 rounded-full border-2 border-muted" />
+                    <Mark />
                   </button>
-                  <span className="shrink-0 tabular-nums text-muted">{amountLabel(line.qty, line.unit)}</span>
-                  <span className="min-w-0 flex-1 py-3">{line.text}</span>
+                  <span className="w-16 shrink-0 text-sm tabular-nums text-muted">{amountLabel(line.qty, line.unit)}</span>
+                  <span className="min-w-0 flex-1 py-2 text-lg">{line.text}</span>
                   <button
                     type="button"
-                    className="grid size-11 shrink-0 place-items-center text-muted"
+                    className="grid size-11 shrink-0 place-items-center text-lg text-muted"
                     aria-label={`Remove ${line.text}`}
                     onClick={() => commit(lines.filter((item) => item.id !== line.id))}
                   >
-                    <Trash2 className="size-4" />
+                    ×
                   </button>
                 </div>
               ))}
@@ -208,8 +249,8 @@ export function ListMode({
         {done.length ? (
           <section>
             <div className="mt-6 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-muted">Got it</h2>
-              <button type="button" className="min-h-11 px-2 text-sm text-muted" onClick={() => commit(lines.filter((line) => !line.done))}>
+              <h2 className="text-sm text-muted">Got it</h2>
+              <button type="button" className="min-h-11 px-1 text-sm text-muted" onClick={() => commit(lines.filter((line) => !line.done))}>
                 Clear
               </button>
             </div>
@@ -217,10 +258,13 @@ export function ListMode({
               <button
                 key={line.id}
                 type="button"
-                className="flex min-h-11 w-full items-center gap-3 border-b border-line py-2 text-left text-muted line-through"
+                className="flex min-h-12 w-full items-center border-b border-line text-left text-lg text-muted line-through"
                 onClick={() => commit(lines.map((item) => (item.id === line.id ? { ...item, done: false } : item)))}
               >
-                <span className="shrink-0 tabular-nums">{amountLabel(line.qty, line.unit)}</span>
+                <span className="grid size-11 shrink-0 place-items-center">
+                  <Mark done />
+                </span>
+                <span className="w-16 shrink-0 text-sm tabular-nums">{amountLabel(line.qty, line.unit)}</span>
                 <span className="min-w-0 flex-1">{line.text}</span>
               </button>
             ))}
@@ -242,53 +286,47 @@ export function MeetingMode({ seed, onChange }: { seed: string; onChange: (next:
   }
 
   return (
-    <div className="mt-4 space-y-5">
+    <div className="mt-5 space-y-6">
       <label className="block">
-        <span className="text-sm font-semibold text-muted">When</span>
-        <input className="mt-1 h-11 w-full bg-transparent text-lg outline-none placeholder:text-muted" placeholder="Tuesday, 3pm" value={doc.when} onChange={(event) => commit({ ...doc, when: event.target.value })} />
+        <span className="text-sm text-muted">When</span>
+        <input
+          className="mt-1 h-12 w-full border-b border-line bg-transparent text-lg outline-none placeholder:text-muted"
+          placeholder="Tuesday, 3pm"
+          value={doc.when}
+          onChange={(event) => commit({ ...doc, when: event.target.value })}
+        />
       </label>
       <section>
-        <h2 className="text-sm font-semibold text-muted">Decisions</h2>
+        <h2 className="text-sm text-muted">Decisions</h2>
         {doc.decisions.map((line, index) => (
-          <p key={`${line}-${index}`} className="border-b border-line py-2">{line}</p>
+          <p key={`${line}-${index}`} className="border-b border-line py-3 text-lg">
+            {line}
+          </p>
         ))}
-        <form
-          className="mt-2 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!decision.trim()) return;
-            commit({ ...doc, decisions: [...doc.decisions, decision.trim()] });
-            setDecision("");
-          }}
-        >
-          <input className="h-11 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted" placeholder="Add a decision" aria-label="Add a decision" value={decision} onChange={(event) => setDecision(event.target.value)} />
-          <button type="submit" className="grid size-11 place-items-center rounded-full bg-accent text-accent-fg" aria-label="Add decision">
-            <Plus className="size-5" />
-          </button>
-        </form>
+        <AddLine label="Add a decision" placeholder="Add a decision" value={decision} onChange={setDecision} onSubmit={() => {
+          if (!decision.trim()) return;
+          commit({ ...doc, decisions: [...doc.decisions, decision.trim()] });
+          setDecision("");
+        }} />
       </section>
       <section>
-        <h2 className="text-sm font-semibold text-muted">Actions</h2>
+        <h2 className="text-sm text-muted">Actions</h2>
         {doc.actions.map((line, index) => (
-          <button key={`${line.text}-${index}`} type="button" className={`flex w-full items-center gap-3 border-b border-line py-2 text-left ${line.done ? "text-muted line-through" : ""}`} onClick={() => commit({ ...doc, actions: doc.actions.map((item, at) => (at === index ? { ...item, done: !item.done } : item)) })}>
-            <span className="size-6 rounded-full border border-line" />
+          <button
+            key={`${line.text}-${index}`}
+            type="button"
+            className={`flex min-h-12 w-full items-center gap-3 border-b border-line text-left text-lg ${line.done ? "text-muted line-through" : ""}`}
+            onClick={() => commit({ ...doc, actions: doc.actions.map((item, at) => (at === index ? { ...item, done: !item.done } : item)) })}
+          >
+            <Mark done={line.done} />
             {line.text}
           </button>
         ))}
-        <form
-          className="mt-2 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!action.trim()) return;
-            commit({ ...doc, actions: [...doc.actions, { text: action.trim(), done: false }] });
-            setAction("");
-          }}
-        >
-          <input className="h-11 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted" placeholder="Add an action" aria-label="Add an action" value={action} onChange={(event) => setAction(event.target.value)} />
-          <button type="submit" className="grid size-11 place-items-center rounded-full bg-accent text-accent-fg" aria-label="Add action">
-            <Plus className="size-5" />
-          </button>
-        </form>
+        <AddLine label="Add an action" placeholder="Add an action" value={action} onChange={setAction} onSubmit={() => {
+          if (!action.trim()) return;
+          commit({ ...doc, actions: [...doc.actions, { text: action.trim(), done: false }] });
+          setAction("");
+        }} />
       </section>
     </div>
   );
@@ -305,59 +343,43 @@ export function RecipeMode({ seed, onChange }: { seed: string; onChange: (next: 
   }
 
   return (
-    <div className="mt-4 space-y-5">
-      <div className="flex items-center gap-3">
-        <span className="text-sm font-semibold text-muted">Servings</span>
-        <button type="button" className="grid size-10 place-items-center rounded-full bg-sunken" aria-label="Fewer servings" onClick={() => commit({ ...doc, servings: Math.max(1, doc.servings - 1) })}>
+    <div className="mt-5 space-y-6">
+      <div className="flex items-center gap-1 text-lg">
+        <span className="mr-2 text-sm text-muted">Servings</span>
+        <button type="button" className="grid size-11 place-items-center text-muted" aria-label="Fewer servings" onClick={() => commit({ ...doc, servings: Math.max(1, doc.servings - 1) })}>
           −
         </button>
-        <span className="w-6 text-center tabular-nums">{doc.servings}</span>
-        <button type="button" className="grid size-10 place-items-center rounded-full bg-sunken" aria-label="More servings" onClick={() => commit({ ...doc, servings: doc.servings + 1 })}>
+        <span className="w-8 text-center tabular-nums">{doc.servings}</span>
+        <button type="button" className="grid size-11 place-items-center text-muted" aria-label="More servings" onClick={() => commit({ ...doc, servings: doc.servings + 1 })}>
           +
         </button>
       </div>
       <section>
-        <h2 className="text-sm font-semibold text-muted">Ingredients</h2>
+        <h2 className="text-sm text-muted">Ingredients</h2>
         {doc.ingredients.map((line, index) => (
-          <p key={`${line}-${index}`} className="border-b border-line py-2">{line}</p>
+          <p key={`${line}-${index}`} className="border-b border-line py-3 text-lg">
+            {line}
+          </p>
         ))}
-        <form
-          className="mt-2 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!ingredient.trim()) return;
-            commit({ ...doc, ingredients: [...doc.ingredients, ingredient.trim()] });
-            setIngredient("");
-          }}
-        >
-          <input className="h-11 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted" placeholder="2 cups flour" aria-label="Add an ingredient" value={ingredient} onChange={(event) => setIngredient(event.target.value)} />
-          <button type="submit" className="grid size-11 place-items-center rounded-full bg-accent text-accent-fg" aria-label="Add ingredient">
-            <Plus className="size-5" />
-          </button>
-        </form>
+        <AddLine label="Add an ingredient" placeholder="2 cups flour" value={ingredient} onChange={setIngredient} onSubmit={() => {
+          if (!ingredient.trim()) return;
+          commit({ ...doc, ingredients: [...doc.ingredients, ingredient.trim()] });
+          setIngredient("");
+        }} />
       </section>
       <section>
-        <h2 className="text-sm font-semibold text-muted">Steps</h2>
+        <h2 className="text-sm text-muted">Steps</h2>
         {doc.steps.map((line, index) => (
-          <p key={`${line}-${index}`} className="border-b border-line py-2">
+          <p key={`${line}-${index}`} className="border-b border-line py-3 text-lg">
             <span className="mr-2 tabular-nums text-muted">{index + 1}.</span>
             {line}
           </p>
         ))}
-        <form
-          className="mt-2 flex gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!step.trim()) return;
-            commit({ ...doc, steps: [...doc.steps, step.trim()] });
-            setStep("");
-          }}
-        >
-          <input className="h-11 min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted" placeholder="Next step" aria-label="Add a step" value={step} onChange={(event) => setStep(event.target.value)} />
-          <button type="submit" className="grid size-11 place-items-center rounded-full bg-accent text-accent-fg" aria-label="Add step">
-            <Plus className="size-5" />
-          </button>
-        </form>
+        <AddLine label="Add a step" placeholder="Next step" value={step} onChange={setStep} onSubmit={() => {
+          if (!step.trim()) return;
+          commit({ ...doc, steps: [...doc.steps, step.trim()] });
+          setStep("");
+        }} />
       </section>
     </div>
   );
@@ -372,18 +394,33 @@ export function ReadingMode({ seed, onChange }: { seed: string; onChange: (next:
   }
 
   return (
-    <div className="mt-4 space-y-4">
+    <div className="mt-5 space-y-5">
       <label className="block">
-        <span className="text-sm font-semibold text-muted">Author</span>
-        <input className="mt-1 h-11 w-full bg-transparent text-lg outline-none placeholder:text-muted" placeholder="Author" value={doc.author} onChange={(event) => commit({ ...doc, author: event.target.value })} />
+        <span className="text-sm text-muted">Author</span>
+        <input
+          className="mt-1 h-12 w-full border-b border-line bg-transparent text-lg outline-none placeholder:text-muted"
+          placeholder="Author"
+          value={doc.author}
+          onChange={(event) => commit({ ...doc, author: event.target.value })}
+        />
       </label>
       <label className="block">
-        <span className="text-sm font-semibold text-muted">Quote</span>
-        <textarea className="mt-1 min-h-20 w-full resize-none bg-transparent text-lg outline-none placeholder:text-muted" placeholder="A line worth keeping" value={doc.quote} onChange={(event) => commit({ ...doc, quote: event.target.value })} />
+        <span className="text-sm text-muted">Quote</span>
+        <textarea
+          className="mt-1 min-h-20 w-full resize-none bg-transparent text-lg leading-relaxed outline-none placeholder:text-muted"
+          placeholder="A line worth keeping"
+          value={doc.quote}
+          onChange={(event) => commit({ ...doc, quote: event.target.value })}
+        />
       </label>
       <label className="block">
-        <span className="text-sm font-semibold text-muted">Note</span>
-        <textarea className="mt-1 min-h-32 w-full resize-none bg-transparent text-lg outline-none placeholder:text-muted" placeholder="What you thought" value={doc.note} onChange={(event) => commit({ ...doc, note: event.target.value })} />
+        <span className="text-sm text-muted">Note</span>
+        <textarea
+          className="mt-1 min-h-32 w-full resize-none bg-transparent text-lg leading-relaxed outline-none placeholder:text-muted"
+          placeholder="What you thought"
+          value={doc.note}
+          onChange={(event) => commit({ ...doc, note: event.target.value })}
+        />
       </label>
     </div>
   );

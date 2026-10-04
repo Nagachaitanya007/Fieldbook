@@ -8,7 +8,7 @@ import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
 import { ThemeRow, ThemeSwitch } from "@/fieldbook/theme";
 import type { Attachment, KindFilter, Note, NoteMode } from "@/fieldbook/types";
-import { Modal } from "@/components/fieldbook/ui";
+import { Modal, Button } from "@/components/fieldbook/ui";
 import { CaptureButton } from "@/components/fieldbook/capture";
 
 const KINDS: { id: KindFilter; label: string }[] = [
@@ -78,27 +78,68 @@ function Cover({ blobId, rotation }: { blobId: string; rotation: number }) {
   );
 }
 
+function DeleteNote({ id, title }: { id: string; title: string }) {
+  const [open, setOpen] = useState(false);
+  const softDelete = useFieldbook((state) => state.softDelete);
+  const navigate = useNavigate();
+  const path = useRouterState({ select: (state) => state.location.pathname });
+
+  return (
+    <>
+      <button
+        type="button"
+        className="grid size-11 shrink-0 place-items-center rounded-full text-muted"
+        aria-label={`Delete ${title}`}
+        onClick={() => setOpen(true)}
+      >
+        <Trash2 className="size-4" aria-hidden="true" />
+      </button>
+      {open ? (
+        <Modal title="Delete this note?" onClose={() => setOpen(false)}>
+          <p className="text-pretty">It stays in recently deleted for 30 days. {title}</p>
+          <div className="mt-4 flex gap-2">
+            <Button
+              variant="danger"
+              onClick={() => {
+                setOpen(false);
+                const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
+                void softDelete([id]);
+                if (openId === id) void navigate({ to: "/", replace: true });
+              }}
+            >
+              Delete
+            </Button>
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
 const NoteCard = memo(function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[] }) {
   const rows = attachments.filter((row) => row.noteId === note.id);
   const photo = rows.find((row) => row.kind === "photo" && row.blobId);
   const voice = rows.some((row) => row.kind === "voice");
   const body = cardBody(note);
+  const title = cardTitle(note);
   return (
-    <Link
-      to="/note/$noteId"
-      params={{ noteId: note.id }}
-      className="board-card mb-3 block break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-[box-shadow] duration-150 hover:shadow-lift"
-    >
-      {photo?.blobId ? <Cover blobId={photo.blobId} rotation={photo.rotation} /> : null}
-      <div className="p-3.5">
-        <p className="line-clamp-3 text-base leading-snug font-semibold text-ink">{cardTitle(note)}</p>
-        {body ? <p className="mt-1.5 line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap text-muted">{body}</p> : null}
-        <p className="mt-3 flex items-center gap-1.5 text-sm text-muted">
+    <article className="board-card mb-3 break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-[box-shadow] duration-150 hover:shadow-lift">
+      <Link to="/note/$noteId" params={{ noteId: note.id }} className="block">
+        {photo?.blobId ? <Cover blobId={photo.blobId} rotation={photo.rotation} /> : null}
+        <div className="px-3.5 pt-3.5">
+          <p className="line-clamp-3 text-base leading-snug font-semibold text-ink">{title}</p>
+          {body ? <p className="mt-1.5 line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap text-muted">{body}</p> : null}
+        </div>
+      </Link>
+      <div className="flex items-center gap-1 pr-1 pl-3.5">
+        <p className="flex min-w-0 flex-1 items-center gap-1.5 py-2 text-sm text-muted">
           {voice ? <Mic className="size-3.5" aria-label="Has voice" /> : null}
-          <span className="tabular-nums">{cardMeta(note)}</span>
+          <span className="truncate tabular-nums">{cardMeta(note)}</span>
         </p>
+        <DeleteNote id={note.id} title={title} />
       </div>
-    </Link>
+    </article>
   );
 });
 
@@ -400,18 +441,23 @@ export function NoteRail() {
       </button>
       <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2">
         {visible.length ? (
-          visible.map((note) => (
-            <Link
-              key={note.id}
-              to="/note/$noteId"
-              params={{ noteId: note.id }}
-              className={`block rounded-lg px-3 py-2.5 ${openId === note.id ? "bg-sunken" : "hover:bg-sunken"}`}
-              aria-current={openId === note.id ? "page" : undefined}
-            >
-              <p className="truncate font-medium">{cardTitle(note)}</p>
-              <p className="truncate text-sm text-muted">{cardMeta(note)}</p>
-            </Link>
-          ))
+          visible.map((note) => {
+            const title = cardTitle(note);
+            return (
+              <div key={note.id} className={`flex items-center rounded-lg pr-1 ${openId === note.id ? "bg-sunken" : "hover:bg-sunken"}`}>
+                <Link
+                  to="/note/$noteId"
+                  params={{ noteId: note.id }}
+                  className="min-w-0 flex-1 px-3 py-2.5"
+                  aria-current={openId === note.id ? "page" : undefined}
+                >
+                  <p className="truncate font-medium">{title}</p>
+                  <p className="truncate text-sm text-muted">{cardMeta(note)}</p>
+                </Link>
+                <DeleteNote id={note.id} title={title} />
+              </div>
+            );
+          })
         ) : (
           <p className="px-3 py-6 text-sm text-muted">{query.trim() ? "No matching notes." : "No notes"}</p>
         )}

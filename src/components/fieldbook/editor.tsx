@@ -1,4 +1,4 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft, Bold, CalendarPlus, Copy, Download, List, ListOrdered, MoreVertical, Pin, Trash2, Type, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -50,11 +50,11 @@ export function Editor({ noteId }: { noteId: string }) {
   const touchOpened = useFieldbook((state) => state.touchOpened);
   const setOpenNoteId = useFieldbook((state) => state.setOpenNoteId);
   const softDelete = useFieldbook((state) => state.softDelete);
-  const restore = useFieldbook((state) => state.restore);
   const bodyFocusId = useFieldbook((state) => state.bodyFocusId);
   const clearBodyFocus = useFieldbook((state) => state.clearBodyFocus);
   const setBanner = useFieldbook((state) => state.setBanner);
   const query = useFieldbook((state) => state.query);
+  const navigate = useNavigate();
 
   const initial = useFieldbook.getState().notes.find((item) => item.id === noteId);
   const [title, setTitle] = useState(initial?.title.value ?? "");
@@ -296,6 +296,11 @@ export function Editor({ noteId }: { noteId: string }) {
     });
   }
 
+  useEffect(() => {
+    if (!slice?.deletedAt) return;
+    void navigate({ to: "/", replace: true });
+  }, [slice?.deletedAt, navigate]);
+
   if (!ready) return <article className="min-h-dvh bg-sheet" />;
 
   if (!slice) {
@@ -358,15 +363,6 @@ export function Editor({ noteId }: { noteId: string }) {
           </div>
         </header>
 
-        {slice.deletedAt ? (
-          <div className="mt-2 flex flex-wrap items-center gap-3 rounded-xl bg-paper p-3">
-            <p>This note is in recently deleted.</p>
-            <Button variant="primary" onClick={() => void restore(noteId)}>
-              Restore
-            </Button>
-          </div>
-        ) : null}
-
         <div className="mt-2">
           <ConflictCards noteId={noteId} />
         </div>
@@ -387,13 +383,13 @@ export function Editor({ noteId }: { noteId: string }) {
         />
 
         {slice.mode === "journal" ? (
-          <div className="mt-3 flex gap-2">
+          <div className="mt-2 flex gap-4" role="group" aria-label="Mood">
             {MOODS.map((mood) => (
               <button
                 key={mood}
                 type="button"
                 aria-pressed={slice.tag === mood}
-                className={`min-h-9 rounded-full px-3 text-sm ${slice.tag === mood ? "bg-accent text-accent-fg" : "bg-sunken text-ink"}`}
+                className={`min-h-11 text-sm ${slice.tag === mood ? "font-semibold text-ink underline decoration-line decoration-2 underline-offset-8" : "text-muted"}`}
                 onClick={() =>
                   void patchNote(noteId, (row, now) => {
                     row.tag = bumpField(row.tag, slice.tag === mood ? "" : mood, now);
@@ -547,8 +543,9 @@ export function Editor({ noteId }: { noteId: string }) {
               <Button
                 variant="danger"
                 onClick={() => {
-                  void softDelete([noteId]);
                   setConfirmDelete(false);
+                  void softDelete([noteId]);
+                  void navigate({ to: "/", replace: true });
                 }}
               >
                 Delete
