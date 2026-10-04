@@ -3,6 +3,10 @@ type AndroidFiles = {
   appendSave(base64: string): void;
   finishSave(): void;
   pick(accept: string, id: string): void;
+  startGoogleSignIn?: () => void;
+  signOutGoogle?: () => void;
+  pullNotes?: () => string;
+  pushNotes?: (json: string) => void;
 };
 
 declare global {

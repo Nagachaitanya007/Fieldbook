@@ -48,6 +48,7 @@ public class MainActivity extends Activity {
     private static final int REQ_VIDEO = 5;
     private static final int REQ_PICK = 6;
 
+    private final GoogleSignIn googleSignIn = new GoogleSignIn(this);
     private WebView webView;
     private PermissionRequest pendingWeb;
     private ValueCallback<Uri[]> uploadCallback;
@@ -88,6 +89,11 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                googleSignIn.restore(view);
             }
 
             @Override
@@ -474,6 +480,26 @@ public class MainActivity extends Activity {
         public void pick(String accept, String id) {
             runOnUiThread(() -> startPick(id));
         }
+
+        @JavascriptInterface
+        public void startGoogleSignIn() {
+            googleSignIn.start(webView);
+        }
+
+        @JavascriptInterface
+        public void signOutGoogle() {
+            googleSignIn.signOut();
+        }
+
+        @JavascriptInterface
+        public String pullNotes() {
+            return googleSignIn.pull();
+        }
+
+        @JavascriptInterface
+        public void pushNotes(String json) {
+            googleSignIn.push(json);
+        }
     }
 
     private static final class Picked {
@@ -488,6 +514,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (googleSignIn.consumeBack()) return;
         if (webView != null && webView.canGoBack()) webView.goBack();
         else super.onBackPressed();
     }
