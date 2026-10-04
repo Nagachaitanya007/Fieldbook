@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import {
   bodyRange,
   inlineHtml,
@@ -14,7 +14,9 @@ import {
 
 export type BodyEditorHandle = {
   focus: () => void;
-  heading: () => void;
+  kind: () => LineKind;
+  heading: (level: 1 | 2 | 3) => void;
+  paragraph: () => void;
   bold: () => void;
   bullets: () => void;
   numbers: () => void;
@@ -106,6 +108,21 @@ function toggleBold(el: HTMLElement) {
   }
 }
 
+function stripMarker(text: string): string {
+  return text.replace(/^(?:#{1,3} |[-*] |\d{1,3}\. )/, "");
+}
+
+function isHeading(kind: LineKind) {
+  return kind === "h1" || kind === "h2" || kind === "h3";
+}
+
+function lineClass(kind: LineKind) {
+  if (kind === "h1") return "note-line note-h1";
+  if (kind === "h2") return "note-line note-h2";
+  if (kind === "h3") return "note-line note-h3";
+  return "note-line";
+}
+
 export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEditor({ seed, onChange }, ref) {
   const [lines, setLines] = useState<NoteLine[]>(() => parseBlocks(seed));
   const linesRef = useRef(lines);
@@ -146,22 +163,50 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
     return Math.max(0, Math.min(focusIndex.current, linesRef.current.length - 1));
   }
 
+  const brokeAt = useRef(0);
+
   function setKind(kind: LineKind) {
     const index = currentIndex();
     const line = linesRef.current[index];
     if (!line) return;
     const nextKind = line.kind === kind ? "p" : kind;
+    if (nextKind === line.kind) return;
     const next = linesRef.current.slice();
-    next[index] = { ...line, kind: nextKind };
+    next[index] = { ...line, kind: nextKind, text: nextKind === "p" ? line.text : stripMarker(line.text) };
     const el = refs.current[index];
-    const caret = el ? caretOffset(el) : visibleInline(line.text).length;
+    const caret = el ? Math.min(caretOffset(el), visibleInline(next[index]?.text ?? "").length) : visibleInline(next[index]?.text ?? "").length;
     pending.current = { index, start: caret, end: caret };
     publish(next, true);
   }
 
+  function breakLine(index: number, el: HTMLDivElement) {
+    const now = Date.now();
+    if (now - brokeAt.current < 40) return;
+    brokeAt.current = now;
+    const at = caretOffset(el);
+    const line = linesRef.current[index];
+    if (!line) return;
+    const [left, right] = splitInline(line.text, at);
+    if ((line.kind === "ul" || line.kind === "ol") && !visibleInline(line.text)) {
+      const next = linesRef.current.slice();
+      next[index] = { kind: "p", text: "" };
+      pending.current = { index, start: 0, end: 0 };
+      publish(next);
+      return;
+    }
+    const nextKind: LineKind = isHeading(line.kind) ? "p" : line.kind;
+    const next = linesRef.current.slice();
+    next[index] = { ...line, text: left };
+    next.splice(index + 1, 0, { kind: nextKind, text: right });
+    pending.current = { index: index + 1, start: 0, end: 0 };
+    publish(next);
+  }
+
   useImperativeHandle(ref, () => ({
     focus: () => focusLine(currentIndex(), 0),
-    heading: () => setKind("h"),
+    kind: () => linesRef.current[currentIndex()]?.kind ?? "p",
+    heading: (level) => setKind(level === 1 ? "h1" : level === 2 ? "h2" : "h3"),
+    paragraph: () => setKind("p"),
     bold: () => {
       const index = currentIndex();
       const el = refs.current[index];
@@ -214,7 +259,28 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
     const next = linesRef.current.slice();
     const line = next[index];
     if (!line) return;
-    next[index] = { ...line, text: inlineText(el) };
+    let text = inlineText(el);
+    let kind = line.kind;
+    if (kind === "p") {
+      const marks = /^(#{1,3}) $/.exec(text);
+      if (marks) {
+        const level = marks[1]?.length ?? 1;
+        kind = level >= 3 ? "h3" : level === 2 ? "h2" : "h1";
+        text = "";
+      } else if (text === "- " || text === "* ") {
+        kind = "ul";
+        text = "";
+      } else if (/^\d{1,3}\. $/.test(text)) {
+        kind = "ol";
+        text = "";
+      }
+    }
+    next[index] = { ...line, kind, text };
+    if (kind !== line.kind) {
+      pending.current = { index, start: 0, end: 0 };
+      publish(next, true);
+      return;
+    }
     linesRef.current = next;
     setLines(next);
     onChange(serializeBlocks(next));
@@ -230,16 +296,7 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
     }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      const at = caretOffset(el);
-      const line = linesRef.current[index];
-      if (!line) return;
-      const [left, right] = splitInline(line.text, at);
-      const nextKind: LineKind = line.kind === "h" ? "p" : line.kind;
-      const next = linesRef.current.slice();
-      next[index] = { ...line, text: left };
-      next.splice(index + 1, 0, { kind: nextKind, text: right });
-      pending.current = { index: index + 1, start: 0, end: 0 };
-      publish(next);
+      breakLine(index, el);
       return;
     }
     if (event.key === "Backspace" && caretOffset(el) === 0 && window.getSelection()?.isCollapsed) {
@@ -294,17 +351,19 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
     const line = linesRef.current[index];
     if (!line) return;
     const [left, right] = splitInline(line.text, at);
-    const parts = text.replace(/\r\n/g, "\n").split("\n");
+    const parsed = parseBlocks(text);
     const next = linesRef.current.slice();
-    const inserted: NoteLine[] = parts.map((part, partIndex) => ({
-      kind: partIndex === 0 ? line.kind : "p",
-      text: partIndex === 0 ? `${left}${part}` : partIndex === parts.length - 1 ? `${part}${right}` : part,
-    }));
-    if (parts.length === 1) inserted[0] = { kind: line.kind, text: `${left}${parts[0] ?? ""}${right}` };
+    const inserted: NoteLine[] = parsed.map((part, partIndex) => {
+      if (partIndex === 0) {
+        return { kind: part.kind === "p" ? line.kind : part.kind, text: `${left}${part.text}` };
+      }
+      if (partIndex === parsed.length - 1) return { ...part, text: `${part.text}${right}` };
+      return part;
+    });
     next.splice(index, 1, ...inserted);
-    const lastPart = parts[parts.length - 1] ?? "";
+    const tail = parsed[parsed.length - 1]?.text ?? "";
     const last = index + inserted.length - 1;
-    const caret = visibleInline(lastPart).length;
+    const caret = visibleInline(tail).length;
     pending.current = { index: last, start: caret, end: caret };
     publish(next);
   }
@@ -312,7 +371,7 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
   let number = 0;
   return (
     <div
-      className="mt-1"
+      className="mt-1 flex min-h-48 flex-1 flex-col"
       role="textbox"
       aria-multiline="true"
       aria-label="Note"
@@ -326,17 +385,18 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
       {lines.map((line, index) => {
         number = line.kind === "ol" ? number + 1 : 0;
         const marker = line.kind === "ul" ? "•" : line.kind === "ol" ? `${number}.` : "";
+        const spaced = isHeading(line.kind) && index > 0;
         return (
-          <div key={index} className={line.kind === "h" && index > 0 ? "mt-3 flex gap-2" : "flex gap-2"}>
+          <div key={index} className={spaced ? "mt-3 flex gap-2" : "flex gap-2"}>
             {marker ? (
-              <span className="w-6 shrink-0 pt-1 text-right text-muted tabular-nums select-none" aria-hidden="true">
+              <span className="w-8 shrink-0 pt-1 text-right text-muted tabular-nums select-none" aria-hidden="true">
                 {marker}
               </span>
             ) : null}
             <Line
               text={line.text}
-              heading={line.kind === "h"}
-              placeholder={index === 0 && lines.length === 1 && !line.text ? "Note" : ""}
+              kind={line.kind}
+              placeholder={index === 0 && lines.length === 1 && line.kind === "p" && !line.text ? "Note" : ""}
               onRef={(el) => {
                 refs.current[index] = el;
               }}
@@ -344,6 +404,12 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
                 focusIndex.current = index;
               }}
               onInput={(el) => onLineInput(index, el)}
+              onBeforeInput={(event) => {
+                const input = event.nativeEvent as InputEvent;
+                if (input.inputType !== "insertParagraph") return;
+                event.preventDefault();
+                breakLine(index, event.currentTarget);
+              }}
               onKeyDown={(event) => onLineKey(event, index)}
               onPaste={(event) => onLinePaste(event, index)}
             />
@@ -356,20 +422,22 @@ export const BodyEditor = forwardRef<BodyEditorHandle, Props>(function BodyEdito
 
 function Line({
   text,
-  heading,
+  kind,
   placeholder,
   onRef,
   onFocus,
   onInput,
+  onBeforeInput,
   onKeyDown,
   onPaste,
 }: {
   text: string;
-  heading: boolean;
+  kind: LineKind;
   placeholder: string;
   onRef: (el: HTMLDivElement | null) => void;
   onFocus: () => void;
   onInput: (el: HTMLDivElement) => void;
+  onBeforeInput: (event: FormEvent<HTMLDivElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
 }) {
@@ -387,7 +455,7 @@ function Line({
         ref.current = el;
         onRef(el);
       }}
-      className={heading ? "note-line note-h" : "note-line"}
+      className={lineClass(kind)}
       contentEditable
       role="presentation"
       spellCheck
@@ -395,6 +463,7 @@ function Line({
       suppressContentEditableWarning
       onFocus={onFocus}
       onInput={(event) => onInput(event.currentTarget)}
+      onBeforeInput={onBeforeInput}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
     />

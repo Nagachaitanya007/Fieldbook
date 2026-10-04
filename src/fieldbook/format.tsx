@@ -120,9 +120,25 @@ export function RichText({ text }: { text: string }) {
       return;
     }
     flush(listStart);
+    if (line.startsWith("### ")) {
+      blocks.push(
+        <h5 key={`h-${index}`} className="mt-3 text-lg font-semibold text-balance">
+          {inlineNodes(line.slice(4), `h${index}`)}
+        </h5>,
+      );
+      return;
+    }
+    if (line.startsWith("## ")) {
+      blocks.push(
+        <h4 key={`h-${index}`} className="mt-3 text-xl font-semibold text-balance">
+          {inlineNodes(line.slice(3), `h${index}`)}
+        </h4>,
+      );
+      return;
+    }
     if (line.startsWith("# ")) {
       blocks.push(
-        <h3 key={`h-${index}`} className="mt-3 text-xl font-semibold text-balance">
+        <h3 key={`h-${index}`} className="mt-3 text-2xl font-semibold text-balance">
           {inlineNodes(line.slice(2), `h${index}`)}
         </h3>,
       );
@@ -228,7 +244,7 @@ export function isHttpUrl(value: string): boolean {
 
 export function plainNoteText(value: string): string {
   return value
-    .replace(/^\s*#\s+/gm, "")
+    .replace(/^\s*#{1,3}\s+/gm, "")
     .replace(/^\s*-\s+/gm, "")
     .replace(/^\s*\d{1,3}\.\s+/gm, "")
     .replace(/\*\*/g, "")
@@ -262,7 +278,7 @@ export function fieldLabel(field: string): string {
   return field.charAt(0).toUpperCase() + field.slice(1);
 }
 
-export type LineKind = "p" | "h" | "ul" | "ol";
+export type LineKind = "p" | "h1" | "h2" | "h3" | "ul" | "ol";
 export type NoteLine = { kind: LineKind; text: string };
 
 export function foldChecklist(body: string, items: { text: string }[]): string {
@@ -277,7 +293,9 @@ export function foldChecklist(body: string, items: { text: string }[]): string {
 export function parseBlocks(value: string): NoteLine[] {
   const source = value.length ? value.split("\n") : [""];
   return source.map((line) => {
-    if (line.startsWith("# ")) return { kind: "h", text: line.slice(2) };
+    if (line.startsWith("### ")) return { kind: "h3", text: line.slice(4) };
+    if (line.startsWith("## ")) return { kind: "h2", text: line.slice(3) };
+    if (line.startsWith("# ")) return { kind: "h1", text: line.slice(2) };
     if (line.startsWith("- ")) return { kind: "ul", text: line.slice(2) };
     const numbered = /^(\d{1,3})\. (.*)$/.exec(line);
     if (numbered) return { kind: "ol", text: numbered[2] ?? "" };
@@ -289,9 +307,17 @@ export function serializeBlocks(lines: NoteLine[]): string {
   let count = 0;
   return lines
     .map((line) => {
-      if (line.kind === "h") {
+      if (line.kind === "h1") {
         count = 0;
         return `# ${line.text}`;
+      }
+      if (line.kind === "h2") {
+        count = 0;
+        return `## ${line.text}`;
+      }
+      if (line.kind === "h3") {
+        count = 0;
+        return `### ${line.text}`;
       }
       if (line.kind === "ul") {
         count = 0;
@@ -340,6 +366,8 @@ export function insertInline(text: string, visibleOffset: number, extra: string)
 }
 
 function linePrefixLength(line: string): number {
+  if (line.startsWith("### ")) return 4;
+  if (line.startsWith("## ")) return 3;
   if (line.startsWith("# ") || line.startsWith("- ")) return 2;
   const numbered = /^(\d{1,3})\. /.exec(line);
   return numbered ? numbered[0].length : 0;

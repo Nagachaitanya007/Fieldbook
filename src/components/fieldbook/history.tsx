@@ -18,13 +18,13 @@ export function FieldHistory({ noteId }: { noteId: string }) {
     };
   }, [noteId]);
 
-  if (!rows.length) return null;
+  if (!rows.length) {
+    return <p className="text-sm text-muted">No earlier versions yet.</p>;
+  }
 
   return (
-    <details className="group mt-8">
-      <summary className="flex min-h-12 list-none items-center text-sm font-medium text-muted [&::-webkit-details-marker]:hidden">
-        Earlier versions
-      </summary>
+    <div>
+      <p className="text-sm font-medium text-muted">Earlier versions</p>
       <ul className="mt-2 space-y-3">
         {rows.slice(0, 12).map((row) => (
           <li key={row.id} className="rounded-xl bg-paper p-3">
@@ -67,6 +67,6 @@ export function FieldHistory({ noteId }: { noteId: string }) {
           </li>
         ))}
       </ul>
-    </details>
+    </div>
   );
 }

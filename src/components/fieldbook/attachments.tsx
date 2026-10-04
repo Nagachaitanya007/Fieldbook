@@ -4,9 +4,11 @@ import {
   Circle,
   ChevronLeft,
   ChevronRight,
+  Download,
   FileText,
   ImagePlus,
   Link2,
+  Plus,
   RotateCw,
   Trash2,
   Video,
@@ -48,57 +50,54 @@ function PhotoCard({ row }: { row: Attachment }) {
   const [open, setOpen] = useState(false);
 
   return (
-    <article className="overflow-hidden rounded-lg border border-line bg-card">
-      <button type="button" className="block w-full bg-paper" onClick={() => setOpen(true)} aria-label={`Open ${row.name}`}>
+    <>
+      <button type="button" className="size-20 shrink-0 overflow-hidden rounded-lg bg-paper" onClick={() => setOpen(true)} aria-label={`Open ${row.name}`}>
         {url ? (
-          <img
-            src={url}
-            alt={row.caption || row.name}
-            className="aspect-square w-full object-cover"
-            style={{ transform: `rotate(${row.rotation}deg)` }}
-          />
+          <img src={url} alt={row.caption || row.name} className="size-full object-cover" style={{ transform: `rotate(${row.rotation}deg)` }} />
         ) : (
-          <div className="grid aspect-square place-items-center text-sm text-muted">Photo</div>
+          <span className="grid size-full place-items-center text-sm text-muted">Photo</span>
         )}
       </button>
-      <div className="space-y-2 p-3">
-        <input
-          className={fieldClass}
-          value={row.caption}
-          placeholder="Caption"
-          aria-label="Caption"
-          onChange={(event) => void patch(row.id, { caption: event.target.value })}
-        />
-        <textarea
-          className={`${fieldClass} min-h-20 py-2`}
-          value={row.ocrText}
-          placeholder="Text in this photo, for search"
-          aria-label="Text in this photo"
-          onChange={(event) => void patch(row.id, { ocrText: event.target.value })}
-        />
-        <p className="text-sm text-muted">Typed or read on this device. Used for search.</p>
-        <div className="flex flex-wrap gap-1">
-          <button type="button" className={iconBtn} aria-label="Rotate" onClick={() => void patch(row.id, { rotation: (row.rotation + 90) % 360 })}>
-            <RotateCw />
-          </button>
-          <button type="button" className={iconBtn} aria-label="Move earlier" onClick={() => void reorder(row.id, -1)}>
-            <ChevronLeft />
-          </button>
-          <button type="button" className={iconBtn} aria-label="Move later" onClick={() => void reorder(row.id, 1)}>
-            <ChevronRight />
-          </button>
-          <button type="button" className={iconBtn} aria-label="Remove photo" onClick={() => void remove(row.id)}>
-            <Trash2 />
-          </button>
-        </div>
-      </div>
-      {open && url ? (
-        <Modal title={row.caption || "Photo"} onClose={() => setOpen(false)}>
-          <img src={url} alt={row.caption || row.name} className="max-h-[60dvh] w-full rounded-md object-contain" style={{ transform: `rotate(${row.rotation}deg)` }} />
-          {row.ocrText ? <p className="mt-3 whitespace-pre-wrap text-pretty">{row.ocrText}</p> : null}
+      {open ? (
+        <Modal title={row.caption || "Photo"} wide onClose={() => setOpen(false)}>
+          {url ? <img src={url} alt={row.caption || row.name} className="max-h-[75dvh] w-full rounded-md object-contain" style={{ transform: `rotate(${row.rotation}deg)` }} /> : null}
+          <label className="mt-3 block text-sm text-muted" htmlFor={`cap-${row.id}`}>
+            Caption
+          </label>
+          <input
+            id={`cap-${row.id}`}
+            className={`${fieldClass} mt-1`}
+            value={row.caption}
+            placeholder="Caption"
+            onChange={(event) => void patch(row.id, { caption: event.target.value })}
+          />
+          <label className="mt-3 block text-sm text-muted" htmlFor={`ocr-${row.id}`}>
+            Text in this photo
+          </label>
+          <textarea
+            id={`ocr-${row.id}`}
+            className={`${fieldClass} mt-1 min-h-20 py-2`}
+            value={row.ocrText}
+            placeholder="Used for search"
+            onChange={(event) => void patch(row.id, { ocrText: event.target.value })}
+          />
+          <div className="mt-3 flex flex-wrap gap-1">
+            <button type="button" className={iconBtn} aria-label="Rotate" onClick={() => void patch(row.id, { rotation: (row.rotation + 90) % 360 })}>
+              <RotateCw />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Move earlier" onClick={() => void reorder(row.id, -1)}>
+              <ChevronLeft />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Move later" onClick={() => void reorder(row.id, 1)}>
+              <ChevronRight />
+            </button>
+            <button type="button" className={iconBtn} aria-label="Remove photo" onClick={() => void remove(row.id)}>
+              <Trash2 />
+            </button>
+          </div>
         </Modal>
       ) : null}
-    </article>
+    </>
   );
 }
 
@@ -142,25 +141,82 @@ function VideoCard({ row }: { row: Attachment }) {
   );
 }
 
+function isPdf(row: Attachment) {
+  return row.mime === "application/pdf" || row.name.toLowerCase().endsWith(".pdf");
+}
+
+function isImageFile(row: Attachment) {
+  return row.mime.startsWith("image/");
+}
+
+function isTextFile(row: Attachment) {
+  if (row.mime.startsWith("text/")) return true;
+  if (row.mime === "application/json" || row.mime === "application/xml") return true;
+  return /\.(txt|md|csv|json|log)$/i.test(row.name);
+}
+
 function FileCard({ row }: { row: Attachment }) {
   const url = useBlobUrl(row.blobId);
   const remove = useFieldbook((state) => state.removeAttachment);
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+
+  useEffect(() => {
+    if (!open || !row.blobId || !isTextFile(row)) return;
+    let dead = false;
+    void db.getBlob(row.blobId).then(async (blob) => {
+      if (!blob || dead) return;
+      const value = await blob.slice(0, 200_000).text();
+      if (!dead) setText(value);
+    });
+    return () => {
+      dead = true;
+    };
+  }, [open, row]);
+
   return (
     <article className="flex items-center gap-2 rounded-lg border border-line bg-card p-3">
-      <FileText aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{row.name}</p>
-        <p className="text-sm text-muted tabular-nums">{formatBytes(row.size)}</p>
-      </div>
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => setOpen(true)}>
+        <FileText aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">{row.name}</span>
+          <span className="block text-sm text-muted tabular-nums">{formatBytes(row.size)} · Preview</span>
+        </span>
+      </button>
       {url ? (
         <a className="grid size-12 place-items-center rounded-md" href={url} download={row.name}>
           <span className="sr-only">Download</span>
-          <FileText aria-hidden="true" />
+          <Download aria-hidden="true" />
         </a>
       ) : null}
       <button type="button" className={iconBtn} aria-label="Remove file" onClick={() => void remove(row.id)}>
         <Trash2 />
       </button>
+      {open ? (
+        <Modal title={row.name} wide onClose={() => setOpen(false)}>
+          {isImageFile(row) && url ? (
+            <img src={url} alt={row.name} className="max-h-[70dvh] w-full object-contain" />
+          ) : isPdf(row) && url ? (
+            <iframe title={row.name} src={url} className="h-[70dvh] w-full rounded-md border border-line bg-sheet" />
+          ) : isTextFile(row) ? (
+            <pre className="max-h-[70dvh] overflow-auto whitespace-pre-wrap text-sm">{text || "Reading…"}</pre>
+          ) : (
+            <div>
+              <p className="text-pretty text-muted">This file can’t be shown here. Open it in a new tab, or download it.</p>
+              {url ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <a className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 font-medium text-accent-fg" href={url} target="_blank" rel="noreferrer">
+                    Open
+                  </a>
+                  <a className="inline-flex min-h-11 items-center rounded-md bg-sunken px-4 font-medium" href={url} download={row.name}>
+                    Download
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </Modal>
+      ) : null}
     </article>
   );
 }
@@ -190,15 +246,15 @@ function LinkCard({ row }: { row: Attachment }) {
 export function AttachmentList({
   noteId,
   markId,
-  leading,
   after,
-  meta,
+  format,
+  more,
 }: {
   noteId: string;
   markId?: string | null;
-  leading?: ReactNode;
   after?: ReactNode;
-  meta?: ReactNode;
+  format?: ReactNode;
+  more?: ReactNode;
 }) {
   const rows = useFieldbook(
     useShallow((state) =>
@@ -214,6 +270,7 @@ export function AttachmentList({
   const cameraRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [addOpen, setAddOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkTitle, setLinkTitle] = useState("");
@@ -224,6 +281,7 @@ export function AttachmentList({
   const stopTimer = useRef<number | null>(null);
 
   async function addFiles(list: FileList | null, forced?: "photo" | "video" | "file") {
+    setAddOpen(false);
     if (!list?.length) return;
     for (const file of Array.from(list)) {
       if (!bytesOk(file.size)) {
@@ -326,9 +384,9 @@ export function AttachmentList({
   return (
     <div className="contents">
       {photos.length ? (
-        <div className="mt-6 grid grid-cols-2 gap-3">
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           {photos.map((row) => (
-            <div key={row.id} id={`att-${row.id}`} className={markId === row.id ? "rounded-xl ring-2 ring-accent" : undefined}>
+            <div key={row.id} id={`att-${row.id}`} className={markId === row.id ? "rounded-lg ring-2 ring-accent" : undefined}>
               <PhotoCard row={row} />
             </div>
           ))}
@@ -348,50 +406,67 @@ export function AttachmentList({
         </div>
       ) : null}
       {after}
-      <div className="note-dock">
-        {meta}
-        {recording ? <p className="pb-2 text-sm">Recording. Stops at 60 seconds.</p> : null}
-        <video ref={previewRef} autoPlay muted playsInline className={recording ? "mb-2 max-h-40 w-full rounded-lg bg-ink" : "hidden"} />
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-          {leading}
-          <VoiceHold
-            tile
-            label="Voice"
-            onClip={async (blob, transcript, mime) => {
-              await add({
-                noteId,
-                kind: "voice",
-                name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
-                mime,
-                blob,
-                transcript,
-              });
-            }}
-          />
-          <button type="button" className="tool-tile" aria-label="Camera" onClick={() => cameraRef.current?.click()}>
-            <Camera className="size-5" aria-hidden="true" /> Camera
+      <div className="note-bar">
+        <div className="flex items-center gap-3">
+          <button type="button" className="note-round" aria-label="Add to this note" aria-expanded={addOpen} onClick={() => setAddOpen(true)}>
+            <Plus className="size-5" aria-hidden="true" />
           </button>
-          <button type="button" className="tool-tile" aria-label="Photos" onClick={() => photoRef.current?.click()}>
-            <ImagePlus className="size-5" aria-hidden="true" /> Photo
-          </button>
-          <button type="button" className="tool-tile" aria-label="Video" onClick={() => videoRef.current?.click()}>
-            <Video className="size-5" aria-hidden="true" /> Video
-          </button>
-          <button type="button" className="tool-tile" aria-label={recording ? "Stop video" : "Record a 60 second video"} onClick={() => void (recording ? stopVideo() : startVideo())}>
-            <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop" : "Record"}
-          </button>
-          <button type="button" className="tool-tile" aria-label="File" onClick={() => fileRef.current?.click()}>
-            <FileText className="size-5" aria-hidden="true" /> File
-          </button>
-          <button type="button" className="tool-tile" aria-label="Link" onClick={() => setLinkOpen(true)}>
-            <Link2 className="size-5" aria-hidden="true" /> Link
-          </button>
+          {format}
         </div>
+        {more}
       </div>
       <input ref={photoRef} className="sr-only" tabIndex={-1} type="file" accept="image/*" multiple onChange={(event) => void addFiles(event.target.files, "photo")} />
       <input ref={cameraRef} className="sr-only" tabIndex={-1} type="file" accept="image/*" capture="environment" onChange={(event) => void addFiles(event.target.files, "photo")} />
       <input ref={videoRef} className="sr-only" tabIndex={-1} type="file" accept="video/*" onChange={(event) => void addFiles(event.target.files, "video")} />
       <input ref={fileRef} className="sr-only" tabIndex={-1} type="file" multiple onChange={(event) => void addFiles(event.target.files)} />
+      {addOpen ? (
+        <Modal title="Add to this note" onClose={() => setAddOpen(false)}>
+          {recording ? <p className="pb-2 text-sm">Recording. Stops at 60 seconds.</p> : null}
+          <video ref={previewRef} autoPlay muted playsInline className={recording ? "mb-3 max-h-40 w-full rounded-lg bg-ink" : "hidden"} />
+          <div className="space-y-1">
+            <VoiceHold
+              menu
+              label="Hold to talk"
+              onClip={async (blob, transcript, mime) => {
+                await add({
+                  noteId,
+                  kind: "voice",
+                  name: mime.includes("mp4") ? "voice.m4a" : "voice.webm",
+                  mime,
+                  blob,
+                  transcript,
+                });
+                setAddOpen(false);
+              }}
+            />
+            <button type="button" className="menu-row" onClick={() => cameraRef.current?.click()}>
+              <Camera className="size-5" aria-hidden="true" /> Camera
+            </button>
+            <button type="button" className="menu-row" onClick={() => photoRef.current?.click()}>
+              <ImagePlus className="size-5" aria-hidden="true" /> Photo
+            </button>
+            <button type="button" className="menu-row" onClick={() => videoRef.current?.click()}>
+              <Video className="size-5" aria-hidden="true" /> Video
+            </button>
+            <button type="button" className="menu-row" onClick={() => void (recording ? stopVideo() : startVideo())}>
+              <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop recording" : "Record a video"}
+            </button>
+            <button type="button" className="menu-row" onClick={() => fileRef.current?.click()}>
+              <FileText className="size-5" aria-hidden="true" /> File
+            </button>
+            <button
+              type="button"
+              className="menu-row"
+              onClick={() => {
+                setAddOpen(false);
+                setLinkOpen(true);
+              }}
+            >
+              <Link2 className="size-5" aria-hidden="true" /> Link
+            </button>
+          </div>
+        </Modal>
+      ) : null}
       {linkOpen ? (
         <Modal title="Add a link" onClose={() => setLinkOpen(false)}>
           <label className="block text-sm text-muted" htmlFor="link-url">

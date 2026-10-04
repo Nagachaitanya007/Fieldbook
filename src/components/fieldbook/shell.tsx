@@ -1,6 +1,7 @@
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { LockScreen } from "@/components/fieldbook/lock";
+import { NoteRail } from "@/components/fieldbook/note-list";
 import { useFieldbook } from "@/fieldbook/store";
 
 export function AppShell() {
@@ -15,6 +16,7 @@ export function AppShell() {
   const path = useRouterState({ select: (state) => state.location.pathname });
   const navigate = useNavigate();
   const navigateRef = useRef(navigate);
+  const openingNote = useRef(false);
   navigateRef.current = navigate;
   const [dragging, setDragging] = useState(false);
 
@@ -77,9 +79,12 @@ export function AppShell() {
       }
       if (event.key.toLowerCase() === "n") {
         event.preventDefault();
-        void useFieldbook.getState().createNote("").then((note) => {
-          useFieldbook.getState().armBodyFocus(note.id);
-          void navigateRef.current({ to: "/note/$noteId", params: { noteId: note.id } });
+        if (openingNote.current) return;
+        openingNote.current = true;
+        const note = useFieldbook.getState().createNote("");
+        useFieldbook.getState().armBodyFocus(note.id);
+        void navigateRef.current({ to: "/note/$noteId", params: { noteId: note.id } }).finally(() => {
+          openingNote.current = false;
         });
       }
     }
@@ -98,8 +103,10 @@ export function AppShell() {
 
   if (pinSet && !unlocked) return <LockScreen />;
 
+  const split = path === "/" || path.startsWith("/note/");
+
   return (
-    <div className="min-h-dvh bg-paper text-ink">
+    <div className="flex min-h-dvh flex-col bg-paper text-ink">
       {conflicts.length ? (
         <Link to="/conflicts" className="block border-b border-line bg-card px-4 py-3 text-sm">
           {conflicts.length === 1 ? "1 field changed in two places." : `${conflicts.length} fields changed in two places.`} Choose which to keep. Nothing was overwritten.
@@ -113,8 +120,15 @@ export function AppShell() {
           </button>
         </div>
       ) : null}
-      <div className="min-h-dvh">
-        <Outlet />
+      <div className={split ? "flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:overflow-hidden" : "min-h-0 flex-1"}>
+        {split ? (
+          <aside className="hidden min-h-0 border-line bg-sheet lg:flex lg:h-dvh lg:flex-col lg:border-r">
+            <NoteRail />
+          </aside>
+        ) : null}
+        <div className={split ? "min-h-dvh min-w-0 lg:h-dvh lg:overflow-y-auto" : "min-h-dvh"}>
+          <Outlet />
+        </div>
       </div>
       {dragging ? (
         <div className="pointer-events-none fixed inset-4 z-30 grid place-items-center rounded-xl border border-line bg-paper">

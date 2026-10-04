@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { BackLink, Button, fieldClass } from "@/components/fieldbook/ui";
 import { useFieldbook } from "@/fieldbook/store";
+import { useTheme } from "@/fieldbook/theme";
 import type { SyncPacket } from "@/fieldbook/types";
 import { signIn } from "@/lib/auth/client";
 import { SignInGate, UserButton } from "@/lib/auth/gates";
@@ -27,6 +28,7 @@ function SettingsPage() {
   const [syncing, setSyncing] = useState(false);
   const zipRef = useRef<HTMLInputElement>(null);
   const syncRef = useRef<HTMLInputElement>(null);
+  const { choice, choose } = useTheme();
 
   async function savePin() {
     if (!/^\d{4,8}$/.test(pin) || pin !== confirm) {
@@ -63,6 +65,30 @@ function SettingsPage() {
         <h1 className="font-semibold text-3xl">Settings</h1>
       </header>
       <p className="mt-3 text-pretty text-muted">Fieldbook stays in this browser. Notes, photos, and voice clips are not uploaded.</p>
+
+      <section className="mt-8 border-t border-line pt-6">
+        <h2 className="font-semibold text-2xl">Appearance</h2>
+        <p className="mt-2 text-pretty text-muted">Light, dark, or whatever this device is using.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {(
+            [
+              ["light", "Light"],
+              ["dark", "Dark"],
+              ["system", "Match device"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={choice === id}
+              className={`min-h-11 rounded-full px-4 font-medium ${choice === id ? "bg-accent text-accent-fg" : "bg-sunken text-ink"}`}
+              onClick={() => choose(id)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </section>
 
       <section className="mt-8 border-t border-line pt-6">
         <h2 className="font-semibold text-2xl">App lock</h2>

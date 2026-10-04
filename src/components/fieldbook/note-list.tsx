@@ -1,11 +1,14 @@
-import { Link, useNavigate } from "@tanstack/react-router";
-import { Ellipsis, Inbox, Mic, Plus, Search, Settings, SlidersHorizontal, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import { BookOpen, ChefHat, Ellipsis, Inbox, Luggage, Mic, NotebookPen, Plus, Search, Settings, ShoppingBasket, SlidersHorizontal, StickyNote, Trash2, Users } from "lucide-react";
+import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { db } from "@/fieldbook/db";
 import { firstLine, plainNoteText } from "@/fieldbook/format";
+import { journalTitle, modeLabel, noteMode, openCount } from "@/fieldbook/modes";
 import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
-import type { Attachment, KindFilter, Note } from "@/fieldbook/types";
+import { ThemeRow, ThemeSwitch } from "@/fieldbook/theme";
+import type { Attachment, KindFilter, Note, NoteMode } from "@/fieldbook/types";
+import { Modal } from "@/components/fieldbook/ui";
 
 const KINDS: { id: KindFilter; label: string }[] = [
   { id: "voice", label: "Voice" },
@@ -19,6 +22,10 @@ function cardTitle(note: Note): string {
 }
 
 function cardBody(note: Note): string {
+  const mode = noteMode(note);
+  if (mode === "groceries" || mode === "packing") {
+    return "";
+  }
   const title = note.title.value.trim();
   const body = plainNoteText(note.body.value);
   if (!body) return "";
@@ -27,6 +34,17 @@ function cardBody(note: Note): string {
     return lines.slice(1).join("\n");
   }
   return body;
+}
+
+function cardMeta(note: Note): string {
+  const mode = noteMode(note);
+  const date = cardDate(note.updatedAt);
+  if (mode === "groceries" || mode === "packing") {
+    const left = openCount(note.body.value);
+    return `${modeLabel(mode)} · ${left ? `${left} left` : "All done"}`;
+  }
+  if (mode === "note") return date;
+  return `${modeLabel(mode)} · ${date}`;
 }
 
 function cardDate(ts: number): string {
@@ -59,7 +77,7 @@ function Cover({ blobId, rotation }: { blobId: string; rotation: number }) {
   );
 }
 
-function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[] }) {
+const NoteCard = memo(function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[] }) {
   const rows = attachments.filter((row) => row.noteId === note.id);
   const photo = rows.find((row) => row.kind === "photo" && row.blobId);
   const voice = rows.some((row) => row.kind === "voice");
@@ -76,15 +94,108 @@ function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[]
         {body ? <p className="mt-1.5 line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap text-muted">{body}</p> : null}
         <p className="mt-3 flex items-center gap-1.5 text-sm text-muted">
           {voice ? <Mic className="size-3.5" aria-label="Has voice" /> : null}
-          <span className="tabular-nums">{cardDate(note.updatedAt)}</span>
+          <span className="tabular-nums">{cardMeta(note)}</span>
         </p>
       </div>
     </Link>
   );
+});
+
+function useStartNote() {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const armBodyFocus = useFieldbook((state) => state.armBodyFocus);
+  const creating = useRef(false);
+  const [opening, setOpening] = useState(false);
+
+  useEffect(() => {
+    void router.preloadRoute({ to: "/note/$noteId", params: { noteId: "0" } }).catch(() => {});
+  }, [router]);
+
+  function startNote(mode: NoteMode = "note") {
+    if (creating.current) return;
+    creating.current = true;
+    setOpening(true);
+    const state = useFieldbook.getState();
+    if (mode === "journal") {
+      const title = journalTitle();
+      const existing = state.notes.find((note) => noteMode(note) === "journal" && note.title.value === title && note.deletedAt.value == null);
+      if (existing) {
+        state.armBodyFocus(existing.id);
+        void navigate({ to: "/note/$noteId", params: { noteId: existing.id } }).finally(() => {
+          creating.current = false;
+          setOpening(false);
+        });
+        return;
+      }
+    }
+    const title =
+      mode === "journal"
+        ? journalTitle()
+        : mode === "groceries"
+          ? "Groceries"
+          : mode === "packing"
+            ? "Packing"
+            : mode === "meeting"
+              ? "Meeting"
+              : mode === "recipe"
+                ? "Recipe"
+                : mode === "reading"
+                  ? "Reading"
+                  : "";
+    const note = state.createNote(title, false, mode);
+    armBodyFocus(note.id);
+    void navigate({ to: "/note/$noteId", params: { noteId: note.id } }).finally(() => {
+      creating.current = false;
+      setOpening(false);
+    });
+  }
+
+  return { opening, startNote };
+}
+
+const CREATE_MODES: { id: NoteMode; label: string; icon: ComponentType<{ className?: string }> }[] = [
+  { id: "note", label: "Note", icon: StickyNote },
+  { id: "groceries", label: "Groceries", icon: ShoppingBasket },
+  { id: "packing", label: "Packing", icon: Luggage },
+  { id: "meeting", label: "Meeting", icon: Users },
+  { id: "recipe", label: "Recipe", icon: ChefHat },
+  { id: "journal", label: "Journal", icon: NotebookPen },
+  { id: "reading", label: "Reading", icon: BookOpen },
+];
+
+function NewNoteButton({ className, startNote }: { className: string; startNote: (mode: NoteMode) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={className} aria-label="New note" aria-expanded={open} onClick={() => setOpen(true)}>
+        <Plus aria-hidden="true" />
+      </button>
+      {open ? (
+        <Modal title="New note" onClose={() => setOpen(false)}>
+          <div className="space-y-1">
+            {CREATE_MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="menu-row"
+                onClick={() => {
+                  setOpen(false);
+                  startNote(item.id);
+                }}
+              >
+                <item.icon className="size-5" aria-hidden="true" />
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      ) : null}
+    </>
+  );
 }
 
 export function NoteBoard() {
-  const navigate = useNavigate();
   const notes = useFieldbook((state) => state.notes);
   const attachments = useFieldbook((state) => state.attachments);
   const query = useFieldbook((state) => state.query);
@@ -94,8 +205,7 @@ export function NoteBoard() {
   const setTag = useFieldbook((state) => state.setTag);
   const setKinds = useFieldbook((state) => state.setKinds);
   const focusSearch = useFieldbook((state) => state.focusSearch);
-  const createNote = useFieldbook((state) => state.createNote);
-  const armBodyFocus = useFieldbook((state) => state.armBodyFocus);
+  const { opening, startNote } = useStartNote();
   const inboxCount = notes.filter((note) => note.inbox && isActive(note)).length;
   const tags = tagCounts(notes);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -116,11 +226,7 @@ export function NoteBoard() {
     return sortHome(rows, query);
   }, [notes, attachments, query, tag, kinds]);
 
-  async function startNote() {
-    const note = await createNote("");
-    armBodyFocus(note.id);
-    await navigate({ to: "/note/$noteId", params: { noteId: note.id } });
-  }
+  if (opening) return <div className="min-h-dvh bg-sheet" aria-busy="true" />;
 
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-4 pt-8 pb-28 sm:px-8 sm:pt-10">
@@ -137,6 +243,7 @@ export function NoteBoard() {
             placeholder="Search notes"
             aria-label="Search notes"
             value={query}
+            suppressHydrationWarning
             onChange={(event) => setQuery(event.target.value)}
           />
           <button
@@ -175,6 +282,9 @@ export function NoteBoard() {
                 <Link to="/settings" className="flex min-h-12 items-center gap-2 px-4 hover:bg-sunken" onClick={() => setMenu(false)}>
                   <Settings className="size-4" aria-hidden="true" /> Settings
                 </Link>
+                <div onClick={() => setMenu(false)}>
+                  <ThemeRow className="flex min-h-12 w-full items-center gap-2 px-4 text-left hover:bg-sunken" />
+                </div>
               </div>
             </>
           ) : null}
@@ -241,9 +351,70 @@ export function NoteBoard() {
         </div>
       )}
 
-      <button type="button" className="fab grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float md:hidden" aria-label="New note" onClick={() => void startNote()}>
-        <Plus aria-hidden="true" />
+      <NewNoteButton className="fab grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
+    </div>
+  );
+}
+
+export function NoteRail() {
+  const notes = useFieldbook((state) => state.notes);
+  const attachments = useFieldbook((state) => state.attachments);
+  const query = useFieldbook((state) => state.query);
+  const setQuery = useFieldbook((state) => state.setQuery);
+  const path = useRouterState({ select: (state) => state.location.pathname });
+  const { startNote } = useStartNote();
+  const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
+
+  const visible = useMemo(() => {
+    const matched = filterNotes(notes, attachments, { query, tag: null, kinds: [] });
+    const rows = query.trim() ? matched : matched.filter((note) => !note.inbox);
+    return sortHome(rows, query);
+  }, [notes, attachments, query]);
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex items-center gap-2 px-4 pt-6">
+        <h1 className="text-2xl font-bold tracking-tight">Notes</h1>
+        <ThemeSwitch className="ml-auto grid size-10 place-items-center rounded-full text-ink hover:bg-sunken" />
+      </div>
+      <div className="px-4 pt-4">
+        <div className="relative">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <input
+            className="h-10 w-full rounded-full bg-sunken pr-3 pl-9 text-sm text-ink outline-none placeholder:text-muted"
+            type="search"
+            placeholder="Search notes"
+            aria-label="Search notes"
+            value={query}
+            suppressHydrationWarning
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+      </div>
+      <button type="button" className="mx-4 mt-3 min-h-11 rounded-xl bg-paper px-4 text-left text-muted" onClick={() => startNote()}>
+        Take a note…
       </button>
+      <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2">
+        {visible.length ? (
+          visible.map((note) => (
+            <Link
+              key={note.id}
+              to="/note/$noteId"
+              params={{ noteId: note.id }}
+              className={`block rounded-lg px-3 py-2.5 ${openId === note.id ? "bg-sunken" : "hover:bg-sunken"}`}
+              aria-current={openId === note.id ? "page" : undefined}
+            >
+              <p className="truncate font-medium">{cardTitle(note)}</p>
+              <p className="truncate text-sm text-muted">{cardMeta(note)}</p>
+            </Link>
+          ))
+        ) : (
+          <p className="px-3 py-6 text-sm text-muted">{query.trim() ? "No matching notes." : "No notes"}</p>
+        )}
+      </div>
+      <div className="flex justify-end px-4 py-4">
+        <NewNoteButton className="grid size-14 place-items-center rounded-full bg-accent text-accent-fg shadow-float" startNote={startNote} />
+      </div>
     </div>
   );
 }

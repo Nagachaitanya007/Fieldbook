@@ -36,10 +36,12 @@ export function Modal({
   title,
   children,
   onClose,
+  wide = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  wide?: boolean;
 }) {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -55,7 +57,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-line bg-card p-4 sm:p-5"
+        className={`max-h-[90dvh] w-full overflow-y-auto rounded-xl border border-line bg-card p-4 sm:p-5 ${wide ? "max-w-4xl" : "max-w-md"}`}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <h2 className="text-xl font-semibold text-balance">{title}</h2>

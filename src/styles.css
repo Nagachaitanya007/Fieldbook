@@ -44,6 +44,40 @@
   }
 }
 
+html[data-theme="dark"] {
+  --color-paper: #12110f;
+  --color-sheet: #1c1b18;
+  --color-ink: #f3f0ea;
+  --color-muted: #a39e94;
+  --color-line: #34322c;
+  --color-card: #242320;
+  --color-sunken: #2c2a26;
+  --color-accent: #ffc107;
+  --color-accent-fg: #1a1916;
+  --color-danger: #ff8a80;
+  --shadow-card: 0 0 0 1px rgb(255 255 255 / 6%);
+  --shadow-lift: 0 0 0 1px rgb(255 255 255 / 14%);
+  --shadow-float: 0 12px 32px rgb(0 0 0 / 50%);
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --color-paper: #f3f1ec;
+  --color-sheet: #ffffff;
+  --color-ink: #1a1916;
+  --color-muted: #726d66;
+  --color-line: #e6e1d8;
+  --color-card: #ffffff;
+  --color-sunken: #e8e3da;
+  --color-accent: #ffc107;
+  --color-accent-fg: #1a1916;
+  --color-danger: #c2342a;
+  --shadow-card: 0 1px 2px rgb(28 27 25 / 5%), 0 6px 18px rgb(28 27 25 / 6%);
+  --shadow-lift: 0 2px 8px rgb(28 27 25 / 8%), 0 14px 32px rgb(28 27 25 / 10%);
+  --shadow-float: 0 8px 28px rgb(28 27 25 / 16%), 0 2px 6px rgb(28 27 25 / 8%);
+  color-scheme: light;
+}
+
 @layer base {
   html {
     color-scheme: light;
@@ -103,8 +137,20 @@
   color: var(--color-muted);
 }
 
-.note-h {
-  font-size: 1.5rem;
+.note-h1 {
+  font-size: 1.75rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.note-h2 {
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.note-h3 {
+  font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.35;
 }
@@ -149,18 +195,57 @@
   outline-offset: 2px;
 }
 
-.note-dock {
+.note-round {
+  display: grid;
+  width: 3rem;
+  height: 3rem;
+  place-items: center;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--color-sunken);
+  color: var(--color-ink);
+}
+
+.note-round:disabled {
+  opacity: 0.4;
+}
+
+.note-round:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.note-bar {
   position: sticky;
   bottom: 0;
   z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   margin-inline: -1rem;
-  border-top: 1px solid var(--color-line);
   background: var(--color-sheet);
-  padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  padding: 0.5rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
+}
+
+.menu-row {
+  display: flex;
+  min-height: 3rem;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  border-radius: var(--radius-md);
+  padding-inline: 0.75rem;
+  font-weight: 500;
+  color: var(--color-ink);
+}
+
+.menu-row:hover,
+.menu-row:active {
+  background: var(--color-sunken);
 }
 
 @media (min-width: 40rem) {
-  .note-dock {
+  .note-bar {
     margin-inline: -2rem;
     padding-inline: 2rem;
   }

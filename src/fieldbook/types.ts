@@ -22,6 +22,8 @@ export type Field<T> = {
   updatedAt: number;
 };
 
+export type NoteMode = "note" | "groceries" | "packing" | "meeting" | "recipe" | "journal" | "reading";
+
 export type Note = {
   id: string;
   title: Field<string>;
@@ -34,6 +36,7 @@ export type Note = {
   createdAt: number;
   updatedAt: number;
   lastOpenedAt: number | null;
+  mode: NoteMode;
 };
 
 export type AttachmentKind = "photo" | "voice" | "video" | "file" | "link";
@@ -142,7 +145,7 @@ export function bumpField<T>(field: Field<T>, value: T, now: number): Field<T> {
   };
 }
 
-export function blankNote(id: string, title: string, now = Date.now(), inbox = false): Note {
+export function blankNote(id: string, title: string, now = Date.now(), inbox = false, mode: NoteMode = "note"): Note {
   return {
     id,
     title: makeField(title, now),
@@ -155,5 +158,6 @@ export function blankNote(id: string, title: string, now = Date.now(), inbox = f
     createdAt: now,
     updatedAt: now,
     lastOpenedAt: null,
+    mode,
   };
 }

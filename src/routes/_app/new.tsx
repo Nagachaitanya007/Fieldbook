@@ -13,10 +13,9 @@ function NewNotePage() {
   useEffect(() => {
     if (once.current) return;
     once.current = true;
-    void useFieldbook.getState().createNote("").then(async (note) => {
-      useFieldbook.getState().armBodyFocus(note.id);
-      await navigate({ to: "/note/$noteId", params: { noteId: note.id }, replace: true });
-    });
+    const note = useFieldbook.getState().createNote("");
+    useFieldbook.getState().armBodyFocus(note.id);
+    void navigate({ to: "/note/$noteId", params: { noteId: note.id }, replace: true });
   }, [navigate]);
 
   return <div className="min-h-dvh" aria-busy="true" />;

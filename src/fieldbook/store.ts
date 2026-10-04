@@ -12,9 +12,18 @@ import type {
   Note,
   SyncPacket,
 } from "./types";
-import { TRASH_MS, blankNote, bumpField, valuesEqual, writeField } from "./types";
+import { TRASH_MS, blankNote, bumpField, valuesEqual, writeField, type NoteMode } from "./types";
 import { blobFromZip, exportZip, readZip } from "./zipio";
 import { pullAccount, pushAccount } from "./account-sync";
+
+const noteWrites = new Map<string, Promise<void>>();
+
+function writeNote(id: string, task: () => Promise<void>) {
+  const prev = noteWrites.get(id) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  noteWrites.set(id, next);
+  return next;
+}
 
 type Banner = string | null;
 
@@ -48,7 +57,7 @@ type State = {
   markResumed: () => void;
   armBodyFocus: (id: string) => void;
   clearBodyFocus: () => void;
-  createNote: (title: string, inbox?: boolean) => Promise<Note>;
+  createNote: (title: string, inbox?: boolean, mode?: NoteMode) => Note;
   patchNote: (id: string, recipe: (note: Note, now: number) => void) => Promise<void>;
   touchOpened: (id: string) => Promise<void>;
   softDelete: (ids: string[]) => Promise<void>;
@@ -192,7 +201,7 @@ export const useFieldbook = create<State>((set, get) => ({
         }
         const now = Date.now();
         const expired = notes.filter((note) => note.deletedAt.value != null && now - note.deletedAt.value > TRASH_MS);
-        let nextNotes = notes;
+        let nextNotes = notes.map((note) => (note.mode ? note : { ...note, mode: "note" as const }));
         let nextAttachments = attachments;
         for (const note of expired) {
           await dropBlobs(nextAttachments, note.id);
@@ -239,10 +248,10 @@ export const useFieldbook = create<State>((set, get) => ({
   armBodyFocus: (id) => set({ bodyFocusId: id }),
   clearBodyFocus: () => set({ bodyFocusId: null }),
 
-  createNote: async (title, inbox = false) => {
-    const note = blankNote(crypto.randomUUID(), title.trim(), Date.now(), inbox);
-    await db.putNote(note);
+  createNote: (title, inbox = false, mode = "note") => {
+    const note = blankNote(crypto.randomUUID(), title.trim(), Date.now(), inbox, mode);
     set({ notes: [note, ...get().notes] });
+    void writeNote(note.id, () => db.putNote(note));
     return note;
   },
 
@@ -254,24 +263,20 @@ export const useFieldbook = create<State>((set, get) => ({
     recipe(note, now);
     note.updatedAt = now;
     await rememberHistory(current, note, now);
-    await db.putNote(note);
     set({ notes: replaceNote(get().notes, note) });
+    await writeNote(note.id, () => db.putNote(note));
   },
 
   touchOpened: async (id) => {
     const opened = Date.now();
     const current = get().notes.find((note) => note.id === id);
     if (!current) return;
-    await db.putNote({ ...current, lastOpenedAt: opened });
-    const latest = get().notes.find((note) => note.id === id);
-    if (!latest) return;
-    const merged = { ...latest, lastOpenedAt: opened };
-    if (latest.updatedAt !== current.updatedAt || latest.body.value !== current.body.value || latest.title.value !== current.title.value) {
-      await db.putNote(merged);
-    }
-    const finalNote = get().notes.find((note) => note.id === id);
-    if (!finalNote) return;
-    set({ notes: replaceNote(get().notes, { ...finalNote, lastOpenedAt: opened }) });
+    set({ notes: replaceNote(get().notes, { ...current, lastOpenedAt: opened }) });
+    await writeNote(id, async () => {
+      const latest = get().notes.find((note) => note.id === id);
+      if (!latest) return;
+      await db.putNote(latest);
+    });
   },
 
   softDelete: async (ids) => {

@@ -11,10 +11,11 @@ type Props = {
   compact?: boolean;
   chip?: boolean;
   tile?: boolean;
+  menu?: boolean;
   onClip: (blob: Blob, transcript: string, mime: string) => void | Promise<void>;
 };
 
-export function VoiceHold({ label, hint, compact = false, chip = false, tile = false, onClip }: Props) {
+export function VoiceHold({ label, hint, compact = false, chip = false, tile = false, menu = false, onClip }: Props) {
   const setBanner = useFieldbook((state) => state.setBanner);
   const [live, setLive] = useState("");
   const [recording, setRecording] = useState(false);
@@ -86,6 +87,25 @@ export function VoiceHold({ label, hint, compact = false, chip = false, tile = f
   function stop() {
     stopRequested.current = true;
     if (recorder.current) void finish();
+  }
+
+  if (menu) {
+    return (
+      <button
+        type="button"
+        className={clsx("menu-row", recording && "bg-accent text-accent-fg")}
+        aria-pressed={recording}
+        aria-label={recording ? "Listening" : "Hold to talk"}
+        onPointerDown={(event) => void start(event)}
+        onPointerUp={stop}
+        onPointerCancel={stop}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {recording ? <span className="listen-chip fixed inset-x-4 z-30 rounded-full bg-card px-4 py-2 text-center text-sm text-ink shadow-float">{live || "Listening…"}</span> : null}
+        <Mic className="size-5" aria-hidden="true" />
+        {recording ? "Listening…" : label}
+      </button>
+    );
   }
 
   if (tile) {
