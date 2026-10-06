@@ -120,6 +120,49 @@ html[data-theme="light"] {
   contain-intrinsic-size: auto 140px;
 }
 
+.chip-row {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chip-row::-webkit-scrollbar {
+  display: none;
+}
+
+.hold-target {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: pan-y;
+}
+
+.hold-active {
+  box-shadow: inset 0 0 0 2px var(--color-danger);
+}
+
+.hold-bar {
+  transform-origin: left center;
+  animation: hold-fill 480ms linear forwards;
+}
+
+@keyframes hold-fill {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hold-bar {
+    animation: none;
+    transform: scaleX(1);
+  }
+}
+
 .note-line {
   min-height: 1.75rem;
   flex: 1;

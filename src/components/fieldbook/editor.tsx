@@ -383,20 +383,26 @@ export function Editor({ noteId }: { noteId: string }) {
         />
 
         {slice.mode === "journal" ? (
-          <button
-            type="button"
-            className="mt-1 min-h-11 self-start text-left text-sm text-muted"
-            aria-label={MOODS.includes(slice.tag) ? `Mood, ${slice.tag}` : "Mood"}
-            onClick={() => {
-              const current = MOODS.includes(slice.tag) ? slice.tag : "";
-              const next = MOODS[(MOODS.indexOf(current) + 1) % MOODS.length] ?? MOODS[0];
-              void patchNote(noteId, (row, now) => {
-                row.tag = bumpField(row.tag, slice.tag === MOODS[MOODS.length - 1] ? "" : next, now);
-              });
-            }}
-          >
-            {MOODS.includes(slice.tag) ? slice.tag : "Mood"}
-          </button>
+          <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="Mood">
+            {MOODS.map((mood) => {
+              const on = slice.tag === mood;
+              return (
+                <button
+                  key={mood}
+                  type="button"
+                  className={`h-10 rounded-full px-4 text-sm font-medium ${on ? "bg-accent text-accent-fg" : "bg-sunken text-muted"}`}
+                  aria-pressed={on}
+                  onClick={() => {
+                    void patchNote(noteId, (row, now) => {
+                      row.tag = bumpField(row.tag, on ? "" : mood, now);
+                    });
+                  }}
+                >
+                  {mood}
+                </button>
+              );
+            })}
+          </div>
         ) : null}
 
         {slice.mode === "groceries" || slice.mode === "packing" ? (

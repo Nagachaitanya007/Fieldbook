@@ -1,6 +1,6 @@
 import { Link, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { BookOpen, ChefHat, Ellipsis, Inbox, Luggage, Mic, NotebookPen, Plus, Search, Settings, ShoppingBasket, SlidersHorizontal, StickyNote, Trash2, Users } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type PointerEvent } from "react";
 import { db } from "@/fieldbook/db";
 import { firstLine, plainNoteText } from "@/fieldbook/format";
 import { journalTitle, modeLabel, noteMode, openCount } from "@/fieldbook/modes";
@@ -8,7 +8,7 @@ import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
 import { ThemeRow, ThemeSwitch } from "@/fieldbook/theme";
 import type { Attachment, KindFilter, Note, NoteMode } from "@/fieldbook/types";
-import { Modal, Button } from "@/components/fieldbook/ui";
+import { Modal } from "@/components/fieldbook/ui";
 import { CaptureButton } from "@/components/fieldbook/capture";
 
 const KINDS: { id: KindFilter; label: string }[] = [
@@ -78,43 +78,87 @@ function Cover({ blobId, rotation }: { blobId: string; rotation: number }) {
   );
 }
 
-function DeleteNote({ id, title }: { id: string; title: string }) {
-  const [open, setOpen] = useState(false);
+let swallowClicksUntil = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "click",
+    (event) => {
+      if (Date.now() >= swallowClicksUntil) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+}
+
+function usePressDelete(id: string) {
   const softDelete = useFieldbook((state) => state.softDelete);
+  const setBanner = useFieldbook((state) => state.setBanner);
   const navigate = useNavigate();
   const path = useRouterState({ select: (state) => state.location.pathname });
+  const [pressing, setPressing] = useState(false);
+  const timer = useRef<number | null>(null);
+  const origin = useRef({ x: 0, y: 0 });
+  const fired = useRef(false);
 
-  return (
-    <>
-      <button
-        type="button"
-        className="grid size-11 shrink-0 place-items-center rounded-full text-muted"
-        aria-label={`Delete ${title}`}
-        onClick={() => setOpen(true)}
-      >
-        <Trash2 className="size-4" aria-hidden="true" />
-      </button>
-      {open ? (
-        <Modal title="Delete this note?" onClose={() => setOpen(false)}>
-          <p className="text-pretty">It stays in recently deleted for 30 days. {title}</p>
-          <div className="mt-4 flex gap-2">
-            <Button
-              variant="danger"
-              onClick={() => {
-                setOpen(false);
-                const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
-                void softDelete([id]);
-                if (openId === id) void navigate({ to: "/", replace: true });
-              }}
-            >
-              Delete
-            </Button>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-          </div>
-        </Modal>
-      ) : null}
-    </>
-  );
+  function clearTimer() {
+    if (timer.current != null) window.clearTimeout(timer.current);
+    timer.current = null;
+  }
+
+  function cancel() {
+    clearTimer();
+    setPressing(false);
+  }
+
+  useEffect(() => () => clearTimer(), []);
+
+  function onPointerDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    fired.current = false;
+    origin.current = { x: event.clientX, y: event.clientY };
+    setPressing(true);
+    clearTimer();
+    timer.current = window.setTimeout(() => {
+      timer.current = null;
+      fired.current = true;
+      swallowClicksUntil = Date.now() + 800;
+      setPressing(false);
+      const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
+      try {
+        navigator.vibrate?.(15);
+      } catch {
+        /* some browsers reject vibrate outside a gesture */
+      }
+      void softDelete([id]).then(() => setBanner("Moved to Recently deleted."));
+      if (openId === id) void navigate({ to: "/", replace: true });
+    }, 480);
+  }
+
+  function onPointerMove(event: PointerEvent) {
+    if (!pressing && timer.current == null) return;
+    const dx = event.clientX - origin.current.x;
+    const dy = event.clientY - origin.current.y;
+    if (dx * dx + dy * dy > 18 * 18) cancel();
+  }
+
+  return {
+    pressing,
+    pressProps: {
+      onPointerDown,
+      onPointerMove,
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+      onPointerLeave: cancel,
+      onContextMenu: (event: MouseEvent) => event.preventDefault(),
+      onClickCapture: (event: MouseEvent) => {
+        if (!fired.current && Date.now() >= swallowClicksUntil) return;
+        event.preventDefault();
+        event.stopPropagation();
+        fired.current = false;
+      },
+    },
+  };
 }
 
 const NoteCard = memo(function NoteCard({ note, attachments }: { note: Note; attachments: Attachment[] }) {
@@ -123,8 +167,10 @@ const NoteCard = memo(function NoteCard({ note, attachments }: { note: Note; att
   const voice = rows.some((row) => row.kind === "voice");
   const body = cardBody(note);
   const title = cardTitle(note);
+  const { pressing, pressProps } = usePressDelete(note.id);
   return (
-    <article className="board-card mb-3 break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card transition-[box-shadow] duration-150 hover:shadow-lift">
+    <article className={`board-card hold-target relative mb-3 break-inside-avoid overflow-hidden rounded-xl bg-card shadow-card ${pressing ? "hold-active" : ""}`} {...pressProps}>
+      {pressing ? <span className="hold-bar pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-danger" /> : null}
       <Link to="/note/$noteId" params={{ noteId: note.id }} className="block">
         {photo?.blobId ? <Cover blobId={photo.blobId} rotation={photo.rotation} /> : null}
         <div className="px-3.5 pt-3.5">
@@ -132,13 +178,10 @@ const NoteCard = memo(function NoteCard({ note, attachments }: { note: Note; att
           {body ? <p className="mt-1.5 line-clamp-6 text-sm leading-relaxed whitespace-pre-wrap text-muted">{body}</p> : null}
         </div>
       </Link>
-      <div className="flex items-center gap-1 pr-1 pl-3.5">
-        <p className="flex min-w-0 flex-1 items-center gap-1.5 py-2 text-sm text-muted">
-          {voice ? <Mic className="size-3.5" aria-label="Has voice" /> : null}
-          <span className="truncate tabular-nums">{cardMeta(note)}</span>
-        </p>
-        <DeleteNote id={note.id} title={title} />
-      </div>
+      <p className="flex items-center gap-1.5 px-3.5 py-2.5 text-sm text-muted">
+        {voice ? <Mic className="size-3.5" aria-label="Has voice" /> : null}
+        <span className="truncate tabular-nums">{cardMeta(note)}</span>
+      </p>
     </article>
   );
 });
@@ -273,6 +316,7 @@ export function NoteBoard() {
   return (
     <div className="mx-auto flex min-h-dvh w-full max-w-6xl flex-col px-4 pt-8 pb-28 sm:px-8 sm:pt-10">
       <h1 className="text-3xl font-bold tracking-tight">Notes</h1>
+      <p className="mt-1 text-sm text-muted">Hold a note to delete it.</p>
 
       <div className="mt-5 flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
@@ -401,6 +445,20 @@ export function NoteBoard() {
   );
 }
 
+function NoteRow({ note, open }: { note: Note; open: boolean }) {
+  const title = cardTitle(note);
+  const { pressing, pressProps } = usePressDelete(note.id);
+  return (
+    <div className={`hold-target relative flex items-center rounded-lg ${pressing ? "hold-active" : ""} ${open ? "bg-sunken" : "hover:bg-sunken"}`} {...pressProps}>
+      {pressing ? <span className="hold-bar pointer-events-none absolute inset-x-0 bottom-0 z-10 h-1 bg-danger" /> : null}
+      <Link to="/note/$noteId" params={{ noteId: note.id }} className="min-w-0 flex-1 px-3 py-2.5" aria-current={open ? "page" : undefined}>
+        <p className="truncate font-medium">{title}</p>
+        <p className="truncate text-sm text-muted">{cardMeta(note)}</p>
+      </Link>
+    </div>
+  );
+}
+
 export function NoteRail() {
   const notes = useFieldbook((state) => state.notes);
   const attachments = useFieldbook((state) => state.attachments);
@@ -418,9 +476,12 @@ export function NoteRail() {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center gap-2 px-4 pt-6">
-        <h1 className="text-2xl font-bold tracking-tight">Notes</h1>
-        <ThemeSwitch className="ml-auto grid size-10 place-items-center rounded-full text-ink hover:bg-sunken" />
+      <div className="px-4 pt-6">
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight">Notes</h1>
+          <ThemeSwitch className="ml-auto grid size-10 place-items-center rounded-full text-ink hover:bg-sunken" />
+        </div>
+        <p className="mt-1 text-sm text-muted">Hold a note to delete it.</p>
       </div>
       <div className="px-4 pt-4">
         <div className="relative">
@@ -441,23 +502,7 @@ export function NoteRail() {
       </button>
       <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-2">
         {visible.length ? (
-          visible.map((note) => {
-            const title = cardTitle(note);
-            return (
-              <div key={note.id} className={`flex items-center rounded-lg pr-1 ${openId === note.id ? "bg-sunken" : "hover:bg-sunken"}`}>
-                <Link
-                  to="/note/$noteId"
-                  params={{ noteId: note.id }}
-                  className="min-w-0 flex-1 px-3 py-2.5"
-                  aria-current={openId === note.id ? "page" : undefined}
-                >
-                  <p className="truncate font-medium">{title}</p>
-                  <p className="truncate text-sm text-muted">{cardMeta(note)}</p>
-                </Link>
-                <DeleteNote id={note.id} title={title} />
-              </div>
-            );
-          })
+          visible.map((note) => <NoteRow key={note.id} note={note} open={openId === note.id} />)
         ) : (
           <p className="px-3 py-6 text-sm text-muted">{query.trim() ? "No matching notes." : "No notes"}</p>
         )}
