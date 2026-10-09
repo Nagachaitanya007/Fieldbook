@@ -17,7 +17,7 @@ import {
 import { useShallow } from "zustand/react/shallow";
 import { db } from "@/fieldbook/db";
 import { formatBytes } from "@/fieldbook/format";
-import { inPhoneApp, capturePhoto, openBlob, pickFiles, saveBlob } from "@/fieldbook/save-file";
+import { inPhoneApp, capturePhoto, captureVideo, openBlob, pickFiles, saveBlob } from "@/fieldbook/save-file";
 import { assertVideoLength, bytesOk, pickVideoMime, readImageText } from "@/fieldbook/media";
 import { useFieldbook } from "@/fieldbook/store";
 import type { Attachment } from "@/fieldbook/types";
@@ -507,6 +507,17 @@ export function AttachmentList({
     videoRef.current?.click();
   }
 
+  function recordVideo() {
+    if (inPhoneApp()) {
+      setAddOpen(false);
+      void captureVideo().then((file) => {
+        if (file) void addFiles([file], "video");
+      });
+      return;
+    }
+    void (recording ? stopVideo() : startVideo());
+  }
+
   function chooseFiles() {
     if (inPhoneApp()) {
       setAddOpen(false);
@@ -622,7 +633,7 @@ export function AttachmentList({
                 <button type="button" className="menu-row" onClick={chooseVideos}>
                   <Video className="size-5" aria-hidden="true" /> Video
                 </button>
-                <button type="button" className="menu-row" onClick={() => void (recording ? stopVideo() : startVideo())}>
+                <button type="button" className="menu-row" onClick={recordVideo}>
                   <Circle className={recording ? "size-5 fill-danger text-danger" : "size-5"} aria-hidden="true" /> {recording ? "Stop recording" : "Record a video"}
                 </button>
                 <button type="button" className="menu-row" onClick={chooseFiles}>

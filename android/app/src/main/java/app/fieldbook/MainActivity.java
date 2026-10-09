@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
+import android.media.MediaRecorder;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -54,6 +55,8 @@ public class MainActivity extends Activity {
     private static final int REQ_VIDEO = 5;
     private static final int REQ_PICK = 6;
     private static final int REQ_CAPTURE = 7;
+    private static final int REQ_AUDIO = 8;
+    private static final int REQ_CLIP = 9;
 
     private final GoogleSignIn googleSignIn = new GoogleSignIn(this);
     private WebView webView;
@@ -66,6 +69,10 @@ public class MainActivity extends Activity {
     private String pendingPickId;
     private boolean pendingPickList;
     private String pendingCaptureId;
+    private MediaRecorder audioRecorder;
+    private File audioFile;
+    private String audioId;
+    private String pendingClipId;
     private final Map<String, Picked> pickedFiles = new HashMap<>();
     private ByteArrayOutputStream saveBuffer;
     private String saveName = "fieldbook.bin";
@@ -210,6 +217,8 @@ public class MainActivity extends Activity {
             }
             if (code == REQ_PHOTO || code == REQ_VIDEO) receiveUpload(null);
             if (code == REQ_CAPTURE) failCapture();
+            if (code == REQ_CLIP) failClip();
+            if (code == REQ_AUDIO) failAudio();
             return false;
         }
         asked = true;
@@ -231,11 +240,15 @@ public class MainActivity extends Activity {
         if (!granted) {
             if (requestCode == REQ_PHOTO || requestCode == REQ_VIDEO) receiveUpload(null);
             if (requestCode == REQ_CAPTURE) failCapture();
+            if (requestCode == REQ_CLIP) failClip();
+            if (requestCode == REQ_AUDIO) failAudio();
             return;
         }
         if (requestCode == REQ_PHOTO) launchPhoto();
         if (requestCode == REQ_VIDEO) launchVideo();
         if (requestCode == REQ_CAPTURE) launchCapture();
+        if (requestCode == REQ_CLIP) launchClip();
+        if (requestCode == REQ_AUDIO) launchAudio();
     }
 
     private void launchPhoto() {
@@ -284,6 +297,12 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_CAPTURE) {
             finishCapture(resultCode, data);
             return;
+        }
+        if (requestCode == REQ_CLIP) {
+            String id = pendingClipId;
+            pendingClipId = null;
+            pendingPickId = id;
+            finishPick(resultCode == RESULT_OK && data != null ? data.getData() : null);
         }
     }
 
@@ -357,6 +376,11 @@ public class MainActivity extends Activity {
         if (picked == null) return notFound();
         WebResourceResponse response = new WebResourceResponse(picked.mime, null, new ByteArrayInputStream(picked.bytes));
         response.setStatusCodeAndReasonPhrase(200, "OK");
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Type", picked.mime);
+        headers.put("Access-Control-Allow-Origin", ORIGIN);
+        headers.put("Cache-Control", "no-cache");
+        response.setResponseHeaders(headers);
         return response;
     }
 
@@ -603,6 +627,164 @@ public class MainActivity extends Activity {
         return "import";
     }
 
+    private void beginAudio(String id) {
+        if (audioRecorder != null) endAudio(audioId);
+        audioId = id;
+        boolean busy = requesting;
+        if (ensure(new String[] {Manifest.permission.RECORD_AUDIO}, REQ_AUDIO)) {
+            launchAudio();
+            return;
+        }
+        if (busy) failAudio();
+    }
+
+    private void failAudio() {
+        String id = audioId;
+        audioId = null;
+        releaseAudio();
+        if (id != null) deliverAudioStarted(id, false);
+    }
+
+    private void releaseAudio() {
+        MediaRecorder recorder = audioRecorder;
+        audioRecorder = null;
+        audioFile = null;
+        if (recorder == null) return;
+        try {
+            recorder.release();
+        } catch (RuntimeException ignored) {
+            /* already released */
+        }
+    }
+
+    private void launchAudio() {
+        String id = audioId;
+        if (id == null) return;
+        File file = new File(getCacheDir(), "voice-" + System.currentTimeMillis() + ".m4a");
+        MediaRecorder recorder = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+        try {
+            if (!file.exists() && !file.createNewFile()) throw new IOException("no file");
+            recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
+            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            recorder.setAudioEncodingBitRate(96000);
+            recorder.setAudioSamplingRate(44100);
+            recorder.setOutputFile(file.getAbsolutePath());
+            recorder.prepare();
+            recorder.start();
+        } catch (Exception error) {
+            try {
+                recorder.release();
+            } catch (RuntimeException ignored) {
+                /* prepare failed before start */
+            }
+            file.delete();
+            audioId = null;
+            deliverAudioStarted(id, false);
+            return;
+        }
+        audioRecorder = recorder;
+        audioFile = file;
+        deliverAudioStarted(id, true);
+    }
+
+    private void endAudio(String id) {
+        MediaRecorder recorder = audioRecorder;
+        File file = audioFile;
+        String active = audioId;
+        audioRecorder = null;
+        audioFile = null;
+        audioId = null;
+        if (recorder == null || file == null || active == null || id == null || !active.equals(id)) {
+            if (recorder != null) {
+                try {
+                    recorder.release();
+                } catch (RuntimeException ignored) {
+                    /* already stopped */
+                }
+            }
+            if (id != null) deliverAudioStopped(id, null, "", "");
+            return;
+        }
+        try {
+            recorder.stop();
+        } catch (RuntimeException error) {
+            try {
+                recorder.release();
+            } catch (RuntimeException ignored) {
+                /* stop failed */
+            }
+            file.delete();
+            deliverAudioStopped(id, null, "", "");
+            return;
+        }
+        recorder.release();
+        final String token = id;
+        new Thread(() -> {
+            try {
+                byte[] bytes = readFile(file);
+                if (bytes.length == 0) {
+                    deliverAudioStopped(token, null, "", "");
+                    return;
+                }
+                synchronized (pickedFiles) {
+                    pickedFiles.put(token, new Picked(bytes, "audio/mp4"));
+                }
+                deliverAudioStopped(token, ORIGIN + "/__picked/" + token, "voice.m4a", "audio/mp4");
+            } catch (IOException error) {
+                deliverAudioStopped(token, null, "", "");
+            } finally {
+                file.delete();
+            }
+        }).start();
+    }
+
+    private void deliverAudioStarted(String id, boolean ok) {
+        String js = "window.__fieldbookAudioStarted&&window.__fieldbookAudioStarted("
+            + JSONObject.quote(id) + "," + (ok ? "true" : "false") + ")";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void deliverAudioStopped(String id, String url, String name, String mime) {
+        String js = "window.__fieldbookAudioStopped&&window.__fieldbookAudioStopped("
+            + JSONObject.quote(id) + ","
+            + (url == null ? "null" : JSONObject.quote(url)) + ","
+            + JSONObject.quote(name == null ? "" : name) + ","
+            + JSONObject.quote(mime == null ? "" : mime) + ")";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void startClip(String id) {
+        pendingClipId = id;
+        boolean busy = requesting;
+        if (ensure(new String[] {Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, REQ_CLIP)) {
+            launchClip();
+            return;
+        }
+        if (busy) failClip();
+    }
+
+    private void failClip() {
+        String id = pendingClipId;
+        pendingClipId = null;
+        if (id != null) deliverPick(id, null, "", "");
+    }
+
+    private void launchClip() {
+        try {
+            Intent intent = new Intent(MediaStore.ACTION_VIDEO_CAPTURE);
+            intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 60);
+            intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1);
+            startActivityForResult(intent, REQ_CLIP);
+        } catch (ActivityNotFoundException error) {
+            failClip();
+        }
+    }
+
     private void deliverMany(String id, JSONArray items) {
         String js = "window.__fieldbookPickedMany&&window.__fieldbookPickedMany("
             + JSONObject.quote(id) + ","
@@ -757,6 +939,21 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void captureVideo(String id) {
+            runOnUiThread(() -> startClip(id));
+        }
+
+        @JavascriptInterface
+        public void startAudio(String id) {
+            runOnUiThread(() -> beginAudio(id));
+        }
+
+        @JavascriptInterface
+        public void stopAudio(String id) {
+            runOnUiThread(() -> endAudio(id));
+        }
+
+        @JavascriptInterface
         public void startGoogleSignIn() {
             googleSignIn.start(webView);
         }
@@ -785,6 +982,12 @@ public class MainActivity extends Activity {
             this.bytes = bytes;
             this.mime = mime;
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseAudio();
+        super.onDestroy();
     }
 
     @Override

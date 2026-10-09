@@ -144,7 +144,7 @@ html[data-theme="light"] {
 
 .hold-bar {
   transform-origin: left center;
-  animation: hold-fill 480ms linear forwards;
+  animation: hold-fill 560ms linear forwards;
 }
 
 @keyframes hold-fill {

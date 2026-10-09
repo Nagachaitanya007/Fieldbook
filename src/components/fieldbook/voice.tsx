@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/fieldbook/ui";
 import { ClipPlayer } from "@/components/fieldbook/media-player";
 import { pickAudioMime, startRecognition } from "@/fieldbook/media";
+import { startPhoneAudio, stopPhoneAudio } from "@/fieldbook/save-file";
 import { useFieldbook } from "@/fieldbook/store";
 
 type Props = {
@@ -35,6 +36,7 @@ export function VoiceRecorder({ onKeep }: Props) {
   const holdTimer = useRef<number | null>(null);
   const startedAt = useRef(0);
   const previewUrlRef = useRef("");
+  const phoneId = useRef("");
 
   useEffect(() => {
     if (phase !== "recording") return;
@@ -69,19 +71,44 @@ export function VoiceRecorder({ onKeep }: Props) {
   }
 
   async function finish() {
-    const media = recorder.current;
+    const phone = phoneId.current;
     recognition.current?.stop();
     recognition.current = null;
     recording.current = false;
+    if (phone && window.FieldbookAndroid?.stopAudio) {
+      phoneId.current = "";
+      const file = await stopPhoneAudio(phone);
+      if (!file || !file.size) {
+        setPhase("idle");
+        setBanner("That recording was empty. Hold a little longer, then let go.");
+        return;
+      }
+      const mime = file.type || "audio/mp4";
+      clip.current = { blob: file, mime };
+      setLive("");
+      rememberPreview(file);
+      setPhase("preview");
+      return;
+    }
+    const media = recorder.current;
     if (!media) {
       setPhase("idle");
       return;
     }
     const mime = media.mimeType || "audio/webm";
     const blob = await new Promise<Blob>((resolve) => {
-      media.onstop = () => resolve(new Blob(chunks.current, { type: mime }));
-      if (media.state !== "inactive") media.stop();
-      else resolve(new Blob(chunks.current, { type: mime }));
+      const mimeType = mime;
+      media.onstop = () => {
+        window.setTimeout(() => resolve(new Blob(chunks.current, { type: mimeType })), 80);
+      };
+      if (media.state === "recording") {
+        try {
+          media.requestData();
+        } catch {
+          /* the stop event still flushes the clip */
+        }
+        media.stop();
+      } else resolve(new Blob(chunks.current, { type: mime }));
     });
     media.stream.getTracks().forEach((track) => track.stop());
     recorder.current = null;
@@ -102,6 +129,29 @@ export function VoiceRecorder({ onKeep }: Props) {
     starting.current = true;
     stopRequested.current = false;
     try {
+      if (window.FieldbookAndroid?.startAudio) {
+        const id = `mic-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        phoneId.current = id;
+        const ok = await startPhoneAudio(id);
+        if (!ok) {
+          phoneId.current = "";
+          setBanner("Microphone is blocked. Allow the microphone for Fieldbook, then try again.");
+          return;
+        }
+        if (stopRequested.current) {
+          recording.current = true;
+          await finish();
+          return;
+        }
+        recording.current = true;
+        transcript.current = "";
+        setLive("");
+        startedAt.current = Date.now();
+        setElapsed(0);
+        setPhase("recording");
+        if (stopRequested.current) await finish();
+        return;
+      }
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (stopRequested.current) {
         stream.getTracks().forEach((track) => track.stop());
@@ -113,7 +163,7 @@ export function VoiceRecorder({ onKeep }: Props) {
       media.ondataavailable = (event) => {
         if (event.data.size) chunks.current.push(event.data);
       };
-      media.start();
+      media.start(250);
       recorder.current = media;
       recording.current = true;
       transcript.current = "";
@@ -135,17 +185,16 @@ export function VoiceRecorder({ onKeep }: Props) {
 
   function onPointerDown(event: React.PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0 || phase === "preview") return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
     if (recording.current) {
       void finish();
       return;
     }
     holdStop.current = false;
     void begin();
+    clearHold();
     holdTimer.current = window.setTimeout(() => {
       holdStop.current = true;
-    }, 350);
+    }, 450);
   }
 
   function onPointerUp() {
@@ -155,6 +204,11 @@ export function VoiceRecorder({ onKeep }: Props) {
     if (!armed) return;
     stopRequested.current = true;
     if (recording.current) void finish();
+  }
+
+  function onPointerCancel() {
+    clearHold();
+    holdStop.current = false;
   }
 
   function again() {
@@ -194,7 +248,7 @@ export function VoiceRecorder({ onKeep }: Props) {
         aria-label={phase === "recording" ? "Stop recording" : "Start recording"}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
         onContextMenu={(event) => event.preventDefault()}
       >
         {phase === "recording" ? <Square className="size-7 fill-current" aria-hidden="true" /> : <Mic className="size-8" aria-hidden="true" />}

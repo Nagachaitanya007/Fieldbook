@@ -26,7 +26,10 @@ type SpeechResultEvent = {
 
 export function pickAudioMime(): string {
   if (typeof MediaRecorder === "undefined") return "";
-  const options = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+  const android = typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent);
+  const options = android
+    ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/aac"]
+    : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
   return options.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 

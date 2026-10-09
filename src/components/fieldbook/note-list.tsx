@@ -99,6 +99,9 @@ function usePressDelete(id: string) {
   const [pressing, setPressing] = useState(false);
   const timer = useRef<number | null>(null);
   const origin = useRef({ x: 0, y: 0 });
+  const downAt = useRef(0);
+  const holding = useRef(false);
+  const moved = useRef(false);
   const fired = useRef(false);
 
   function clearTimer() {
@@ -107,39 +110,55 @@ function usePressDelete(id: string) {
   }
 
   function cancel() {
+    holding.current = false;
     clearTimer();
     setPressing(false);
   }
 
   useEffect(() => () => clearTimer(), []);
 
+  function remove() {
+    if (fired.current) return;
+    fired.current = true;
+    holding.current = false;
+    clearTimer();
+    swallowClicksUntil = Date.now() + 900;
+    setPressing(false);
+    const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
+    try {
+      navigator.vibrate?.(15);
+    } catch {
+      /* some browsers reject vibrate outside a gesture */
+    }
+    void softDelete([id]).then(() => setBanner("Moved to Recently deleted."));
+    if (openId === id) void navigate({ to: "/", replace: true });
+  }
+
   function onPointerDown(event: PointerEvent) {
     if (event.button !== 0) return;
     fired.current = false;
+    moved.current = false;
+    holding.current = true;
+    downAt.current = Date.now();
     origin.current = { x: event.clientX, y: event.clientY };
     setPressing(true);
     clearTimer();
-    timer.current = window.setTimeout(() => {
-      timer.current = null;
-      fired.current = true;
-      swallowClicksUntil = Date.now() + 800;
-      setPressing(false);
-      const openId = path.startsWith("/note/") ? decodeURIComponent(path.slice("/note/".length)) : "";
-      try {
-        navigator.vibrate?.(15);
-      } catch {
-        /* some browsers reject vibrate outside a gesture */
-      }
-      void softDelete([id]).then(() => setBanner("Moved to Recently deleted."));
-      if (openId === id) void navigate({ to: "/", replace: true });
-    }, 480);
+    timer.current = window.setTimeout(remove, 560);
   }
 
   function onPointerMove(event: PointerEvent) {
-    if (!pressing && timer.current == null) return;
+    if (!holding.current) return;
     const dx = event.clientX - origin.current.x;
     const dy = event.clientY - origin.current.y;
-    if (dx * dx + dy * dy > 18 * 18) cancel();
+    if (dx * dx + dy * dy > 24 * 24) {
+      moved.current = true;
+      cancel();
+    }
+  }
+
+  function onPointerCancel() {
+    const held = Date.now() - downAt.current;
+    if (moved.current || held < 320) cancel();
   }
 
   return {
@@ -148,9 +167,11 @@ function usePressDelete(id: string) {
       onPointerDown,
       onPointerMove,
       onPointerUp: cancel,
-      onPointerCancel: cancel,
-      onPointerLeave: cancel,
-      onContextMenu: (event: MouseEvent) => event.preventDefault(),
+      onPointerCancel,
+      onContextMenu: (event: MouseEvent) => {
+        event.preventDefault();
+        if (holding.current && !moved.current) remove();
+      },
       onClickCapture: (event: MouseEvent) => {
         if (!fired.current && Date.now() >= swallowClicksUntil) return;
         event.preventDefault();

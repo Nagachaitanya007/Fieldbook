@@ -5,6 +5,9 @@ type AndroidFiles = {
   pick(accept: string, id: string): void;
   pickMany?(accept: string, id: string, multiple: boolean): void;
   capturePhoto?(id: string): void;
+  captureVideo?(id: string): void;
+  startAudio?(id: string): void;
+  stopAudio?(id: string): void;
   beginOpen?(name: string, mime: string): void;
   startGoogleSignIn?: () => void;
   signOutGoogle?: () => void;
@@ -19,6 +22,8 @@ declare global {
     FieldbookAndroid?: AndroidFiles;
     __fieldbookPicked?: (id: string, url: string, name: string, mime: string) => void;
     __fieldbookPickedMany?: (id: string, itemsJson: string) => void;
+    __fieldbookAudioStarted?: (id: string, ok: boolean) => void;
+    __fieldbookAudioStopped?: (id: string, url: string | null, name: string, mime: string) => void;
   }
 }
 
@@ -156,4 +161,60 @@ export function capturePhoto(): Promise<File | null> {
   if (!bridge?.capturePhoto) return Promise.resolve(null);
   const id = pickId("cap");
   return waitForOne(id, () => bridge.capturePhoto!(id));
+}
+
+/** Open the phone camera for a short video. Returns null if they cancel. */
+export function captureVideo(): Promise<File | null> {
+  const bridge = window.FieldbookAndroid;
+  if (!bridge?.captureVideo) return Promise.resolve(null);
+  const id = pickId("vid");
+  return waitForOne(id, () => bridge.captureVideo!(id));
+}
+
+/** Start the phone's own microphone. The page microphone does not work inside the app. */
+export function startPhoneAudio(id: string): Promise<boolean> {
+  const bridge = window.FieldbookAndroid;
+  if (!bridge?.startAudio) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      delete window.__fieldbookAudioStarted;
+      resolve(false);
+    }, 20_000);
+    window.__fieldbookAudioStarted = (token, ok) => {
+      if (token !== id) return;
+      window.clearTimeout(timer);
+      delete window.__fieldbookAudioStarted;
+      resolve(ok !== false);
+    };
+    bridge.startAudio!(id);
+  });
+}
+
+/** Stop the phone microphone and return the clip, or null if it was empty. */
+export function stopPhoneAudio(id: string): Promise<File | null> {
+  const bridge = window.FieldbookAndroid;
+  if (!bridge?.stopAudio) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      delete window.__fieldbookAudioStopped;
+      resolve(null);
+    }, 15_000);
+    window.__fieldbookAudioStopped = (token, url, name, mime) => {
+      if (token !== id) return;
+      window.clearTimeout(timer);
+      delete window.__fieldbookAudioStopped;
+      if (!url) {
+        resolve(null);
+        return;
+      }
+      void fetch(url)
+        .then((res) => {
+          if (!res.ok) throw new Error("Could not read that recording.");
+          return res.blob();
+        })
+        .then((blob) => resolve(fileFromBlob(blob, name, mime || "audio/mp4")))
+        .catch(() => resolve(null));
+    };
+    bridge.stopAudio!(id);
+  });
 }
