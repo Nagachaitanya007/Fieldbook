@@ -9,6 +9,11 @@ type AndroidFiles = {
   startAudio?(id: string): void;
   stopAudio?(id: string): void;
   beginOpen?(name: string, mime: string): void;
+  scheduleReminder?(id: string, title: string, body: string, whenMs: string, sound: string, uri: string): void;
+  cancelReminder?(id: string): void;
+  pickRingtone?(id: string, currentUri: string): void;
+  previewTone?(sound: string, uri: string): void;
+  stopTone?(): void;
   startGoogleSignIn?: () => void;
   signOutGoogle?: () => void;
   pullNotes?: () => string;
@@ -24,6 +29,8 @@ declare global {
     __fieldbookPickedMany?: (id: string, itemsJson: string) => void;
     __fieldbookAudioStarted?: (id: string, ok: boolean) => void;
     __fieldbookAudioStopped?: (id: string, url: string | null, name: string, mime: string) => void;
+    __fieldbookRingtone?: (id: string, uri: string, name: string) => void;
+    __fieldbookOpenNote?: (id: string) => void;
   }
 }
 

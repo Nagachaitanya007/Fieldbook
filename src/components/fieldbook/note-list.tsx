@@ -3,7 +3,7 @@ import { BookOpen, ChefHat, Ellipsis, Inbox, Luggage, Mic, NotebookPen, Plus, Se
 import { memo, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type PointerEvent } from "react";
 import { db } from "@/fieldbook/db";
 import { firstLine, plainNoteText } from "@/fieldbook/format";
-import { journalTitle, modeLabel, noteMode, openCount } from "@/fieldbook/modes";
+import { journalTitle, modeLabel, noteMode, openCount, parseMeeting, reminderWhenLabel } from "@/fieldbook/modes";
 import { filterNotes, isActive, sortHome, tagCounts } from "@/fieldbook/search";
 import { useFieldbook } from "@/fieldbook/store";
 import { ThemeRow, ThemeSwitch } from "@/fieldbook/theme";
@@ -24,8 +24,15 @@ function cardTitle(note: Note): string {
 
 function cardBody(note: Note): string {
   const mode = noteMode(note);
-  if (mode === "groceries" || mode === "packing") {
-    return "";
+  if (mode === "groceries" || mode === "packing") return "";
+  if (mode === "meeting") {
+    const doc = parseMeeting(note.body.value);
+    const lines: string[] = [];
+    if (doc.when.trim()) lines.push(doc.when.trim());
+    if (doc.reminder) lines.push(reminderWhenLabel(doc.reminder.at));
+    const decision = doc.decisions.find((line) => line.trim());
+    if (decision) lines.push(decision);
+    return lines.join("\n");
   }
   const title = note.title.value.trim();
   const body = plainNoteText(note.body.value);

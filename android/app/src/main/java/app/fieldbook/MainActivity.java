@@ -11,6 +11,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.media.MediaRecorder;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Build;
@@ -57,6 +59,8 @@ public class MainActivity extends Activity {
     private static final int REQ_CAPTURE = 7;
     private static final int REQ_AUDIO = 8;
     private static final int REQ_CLIP = 9;
+    private static final int REQ_RING = 10;
+    private static final int REQ_NOTIFY = 11;
 
     private final GoogleSignIn googleSignIn = new GoogleSignIn(this);
     private WebView webView;
@@ -73,6 +77,9 @@ public class MainActivity extends Activity {
     private File audioFile;
     private String audioId;
     private String pendingClipId;
+    private String pendingRingId;
+    private Ringtone previewTone;
+    private PendingAlarm pendingAlarm;
     private final Map<String, Picked> pickedFiles = new HashMap<>();
     private ByteArrayOutputStream saveBuffer;
     private String saveName = "fieldbook.bin";
@@ -112,6 +119,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 googleSignIn.restore(view);
+                openNoteFromIntent(getIntent());
             }
 
             @Override
@@ -232,6 +240,10 @@ public class MainActivity extends Activity {
         requesting = false;
         boolean granted = results.length > 0;
         for (int result : results) granted = granted && result == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_NOTIFY) {
+            if (!granted) Toast.makeText(this, "Notifications are off, so the meeting may not ring.", Toast.LENGTH_LONG).show();
+            commitPendingAlarm();
+        }
         if (pendingWeb != null && (requestCode == REQ_WEB || requestCode == REQ_STARTUP)) {
             if (granted) pendingWeb.grant(pendingWeb.getResources());
             else pendingWeb.deny();
@@ -303,7 +315,9 @@ public class MainActivity extends Activity {
             pendingClipId = null;
             pendingPickId = id;
             finishPick(resultCode == RESULT_OK && data != null ? data.getData() : null);
+            return;
         }
+        if (requestCode == REQ_RING) finishRing(resultCode, data);
     }
 
     private void receiveUpload(Uri[] uris) {
@@ -954,6 +968,31 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void scheduleReminder(String id, String title, String body, String whenMs, String sound, String uri) {
+            runOnUiThread(() -> armReminder(id, title, body, whenMs, sound, uri));
+        }
+
+        @JavascriptInterface
+        public void cancelReminder(String id) {
+            runOnUiThread(() -> Reminders.cancel(MainActivity.this, id));
+        }
+
+        @JavascriptInterface
+        public void pickRingtone(String id, String currentUri) {
+            runOnUiThread(() -> beginRing(id, currentUri));
+        }
+
+        @JavascriptInterface
+        public void previewTone(String sound, String uri) {
+            runOnUiThread(() -> playTone(sound, uri));
+        }
+
+        @JavascriptInterface
+        public void stopTone() {
+            runOnUiThread(() -> stopPreview());
+        }
+
+        @JavascriptInterface
         public void startGoogleSignIn() {
             googleSignIn.start(webView);
         }
@@ -987,7 +1026,158 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         releaseAudio();
+        stopPreview();
         super.onDestroy();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        openNoteFromIntent(intent);
+    }
+
+    private void openNoteFromIntent(Intent intent) {
+        if (intent == null || webView == null) return;
+        String id = intent.getStringExtra("noteId");
+        if (id == null || id.isEmpty()) return;
+        webView.evaluateJavascript("window.__fieldbookOpenNote&&window.__fieldbookOpenNote(" + JSONObject.quote(id) + ")", null);
+    }
+
+    private void armReminder(String id, String title, String body, String whenMs, String sound, String uri) {
+        long when;
+        try {
+            when = Long.parseLong(whenMs == null ? "" : whenMs.trim());
+        } catch (NumberFormatException error) {
+            return;
+        }
+        PendingAlarm next = new PendingAlarm();
+        next.id = id;
+        next.title = title;
+        next.body = body;
+        next.when = when;
+        next.sound = sound == null || sound.isEmpty() ? "soothe" : sound;
+        next.uri = uri == null ? "" : uri;
+        pendingAlarm = next;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            if (!requesting) {
+                requesting = true;
+                asked = true;
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY);
+                return;
+            }
+        }
+        commitPendingAlarm();
+    }
+
+    private void commitPendingAlarm() {
+        PendingAlarm alarm = pendingAlarm;
+        pendingAlarm = null;
+        if (alarm == null || alarm.id == null || alarm.id.isEmpty()) return;
+        Reminders.schedule(this, alarm.id, alarm.title, alarm.body, alarm.when, alarm.sound, alarm.uri);
+        Reminders.askExactOnce(this);
+    }
+
+    private void beginRing(String id, String currentUri) {
+        if (id == null || id.isEmpty()) return;
+        if (requesting) {
+            deliverRing(id, "", "");
+            return;
+        }
+        pendingRingId = id;
+        Intent intent = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+        intent.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Meeting sound");
+        if (currentUri != null && !currentUri.isEmpty()) intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(currentUri));
+        else intent.putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+        try {
+            startActivityForResult(intent, REQ_RING);
+        } catch (ActivityNotFoundException error) {
+            pendingRingId = null;
+            deliverRing(id, "", "");
+        }
+    }
+
+    private void finishRing(int resultCode, Intent data) {
+        String id = pendingRingId;
+        pendingRingId = null;
+        if (id == null) return;
+        if (resultCode != RESULT_OK || data == null) {
+            deliverRing(id, "", "");
+            return;
+        }
+        Uri picked;
+        if (Build.VERSION.SDK_INT >= 33) picked = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI, Uri.class);
+        else picked = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        if (picked == null) {
+            deliverRing(id, "", "");
+            return;
+        }
+        try {
+            getContentResolver().takePersistableUriPermission(picked, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (SecurityException ignored) {
+            /* a copied file does not need it */
+        }
+        String stored = Reminders.storeTone(this, picked);
+        String name = "Chosen sound";
+        try {
+            Ringtone tone = RingtoneManager.getRingtone(this, picked);
+            if (tone != null) {
+                String title = tone.getTitle(this);
+                if (title != null && !title.trim().isEmpty()) name = title.trim();
+            }
+        } catch (RuntimeException ignored) {
+            name = "Chosen sound";
+        }
+        deliverRing(id, stored.isEmpty() ? picked.toString() : stored, name);
+    }
+
+    private void deliverRing(String id, String uri, String name) {
+        if (webView == null) return;
+        String js = "window.__fieldbookRingtone&&window.__fieldbookRingtone("
+            + JSONObject.quote(id) + ","
+            + JSONObject.quote(uri == null ? "" : uri) + ","
+            + JSONObject.quote(name == null ? "" : name) + ")";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private void playTone(String sound, String uri) {
+        stopPreview();
+        Uri toneUri = Reminders.toneUri(this, sound, uri);
+        if (toneUri == null) return;
+        try {
+            Ringtone tone = RingtoneManager.getRingtone(this, toneUri);
+            if (tone == null) return;
+            tone.setAudioAttributes(new android.media.AudioAttributes.Builder()
+                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+            tone.play();
+            previewTone = tone;
+        } catch (RuntimeException ignored) {
+            previewTone = null;
+        }
+    }
+
+    private void stopPreview() {
+        if (previewTone == null) return;
+        try {
+            previewTone.stop();
+        } catch (RuntimeException ignored) {
+            /* already stopped */
+        }
+        previewTone = null;
+    }
+
+    private static final class PendingAlarm {
+        String id;
+        String title;
+        String body;
+        long when;
+        String sound;
+        String uri;
     }
 
     @Override

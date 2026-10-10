@@ -123,15 +123,52 @@ export function openCount(body: string): number {
   return parseList(body).filter((line) => !line.done && line.text.trim()).length;
 }
 
+export type ReminderSound = "soothe" | "garden" | "system" | "custom";
+
+export type MeetingReminder = {
+  at: number;
+  sound: ReminderSound;
+  uri: string;
+  name: string;
+};
+
 export type MeetingDoc = {
   when: string;
   decisions: string[];
   actions: { text: string; done: boolean }[];
+  reminder: MeetingReminder | null;
 };
 
+function asSound(value: string): ReminderSound {
+  if (value === "garden" || value === "system" || value === "custom") return value;
+  return "soothe";
+}
+
+export function soundLabel(sound: ReminderSound, name = ""): string {
+  if (sound === "garden") return "Garden";
+  if (sound === "system") return "Phone sound";
+  if (sound === "custom") return name.trim() || "Chosen sound";
+  return "Soothing";
+}
+
+export function reminderWhenLabel(at: number): string {
+  return new Date(at).toLocaleString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function parseMeeting(value: string): MeetingDoc {
-  const doc: MeetingDoc = { when: "", decisions: [], actions: [] };
-  let part: "none" | "decisions" | "actions" = "none";
+  const doc: MeetingDoc = { when: "", decisions: [], actions: [], reminder: null };
+  let part: "none" | "decisions" | "actions" | "reminder" = "none";
+  let at = Number.NaN;
+  let sound: ReminderSound = "soothe";
+  let uri = "";
+  let name = "";
+  let sawReminder = false;
   for (const raw of value.split("\n")) {
     const line = raw.trim();
     if (!line) continue;
@@ -148,9 +185,29 @@ export function parseMeeting(value: string): MeetingDoc {
       part = "actions";
       continue;
     }
+    if (line === "## Reminder") {
+      part = "reminder";
+      sawReminder = true;
+      continue;
+    }
+    if (part === "reminder") {
+      if (line.startsWith("At:")) at = Number(line.slice(3).trim());
+      else if (line.startsWith("Sound:")) sound = asSound(line.slice(6).trim());
+      else if (line.startsWith("Uri:")) uri = line.slice(4).trim();
+      else if (line.startsWith("Name:")) name = line.slice(5).trim();
+      continue;
+    }
     if (part === "decisions" && line.startsWith("- ")) doc.decisions.push(line.slice(2).trim());
     const action = /^- \[([ xX])\]\s+(.+)$/.exec(line);
     if (part === "actions" && action) doc.actions.push({ done: action[1].toLowerCase() === "x", text: action[2].trim() });
+  }
+  if (sawReminder && Number.isFinite(at) && at > 0) {
+    doc.reminder = {
+      at: Math.round(at),
+      sound,
+      uri: sound === "custom" ? uri : "",
+      name: sound === "custom" ? name : soundLabel(sound),
+    };
   }
   return doc;
 }
@@ -159,6 +216,12 @@ export function serializeMeeting(doc: MeetingDoc): string {
   const decisions = doc.decisions.map((line) => line.trim()).filter(Boolean);
   const actions = doc.actions.filter((line) => line.text.trim());
   const chunks = [`When: ${doc.when.trim()}`];
+  if (doc.reminder && Number.isFinite(doc.reminder.at) && doc.reminder.at > 0) {
+    const sound = asSound(doc.reminder.sound);
+    const uri = sound === "custom" ? doc.reminder.uri.trim() : "";
+    const name = (sound === "custom" ? doc.reminder.name : soundLabel(sound)).replace(/[\r\n]/g, " ").trim();
+    chunks.push(`## Reminder\nAt: ${Math.round(doc.reminder.at)}\nSound: ${sound}\nUri: ${uri}\nName: ${name}`);
+  }
   if (decisions.length) chunks.push(`## Decisions\n${decisions.map((line) => `- ${line}`).join("\n")}`);
   if (actions.length) chunks.push(`## Actions\n${actions.map((line) => `- [${line.done ? "x" : " "}] ${line.text.trim()}`).join("\n")}`);
   return chunks.join("\n\n");

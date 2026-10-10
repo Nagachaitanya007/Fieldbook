@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { LockScreen } from "@/components/fieldbook/lock";
 import { NoteRail } from "@/components/fieldbook/note-list";
 import { useFieldbook } from "@/fieldbook/store";
+import { useMeetingReminders } from "@/fieldbook/reminders";
 
 export function AppShell() {
   const ready = useFieldbook((state) => state.ready);
@@ -19,6 +20,7 @@ export function AppShell() {
   const openingNote = useRef(false);
   navigateRef.current = navigate;
   const [dragging, setDragging] = useState(false);
+  useMeetingReminders();
 
   useEffect(() => {
     void boot();

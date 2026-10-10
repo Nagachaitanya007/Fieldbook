@@ -1,5 +1,5 @@
 import { Minus, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   amountLabel,
   formatQty,
@@ -14,8 +14,14 @@ import {
   serializeMeeting,
   serializeReading,
   serializeRecipe,
+  soundLabel,
+  reminderWhenLabel,
   type ListLine,
+  type ReminderSound,
 } from "@/fieldbook/modes";
+import { enableReminders, nextHourStamp, pickReminderSound, previewReminder, primeAlarmAudio, splitStamp, stampFromFields } from "@/fieldbook/reminders";
+import { inPhoneApp } from "@/fieldbook/save-file";
+import { useFieldbook } from "@/fieldbook/store";
 
 const quiet = "text-sm text-muted";
 
@@ -291,17 +297,74 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 }
 
 export function MeetingMode({ seed, onChange }: { seed: string; onChange: (next: string) => void }) {
+  const setBanner = useFieldbook((state) => state.setBanner);
   const [doc, setDoc] = useState(() => parseMeeting(seed));
   const [decision, setDecision] = useState("");
   const [action, setAction] = useState("");
+  const [date, setDate] = useState(() => {
+    const reminder = parseMeeting(seed).reminder;
+    return reminder ? splitStamp(reminder.at).date : nextHourStamp().date;
+  });
+  const [time, setTime] = useState(() => {
+    const reminder = parseMeeting(seed).reminder;
+    return reminder ? splitStamp(reminder.at).time : nextHourStamp().time;
+  });
+  const [sound, setSound] = useState<ReminderSound>(() => parseMeeting(seed).reminder?.sound ?? "soothe");
+  const [customUri, setCustomUri] = useState(() => {
+    const reminder = parseMeeting(seed).reminder;
+    return reminder?.sound === "custom" ? reminder.uri : "";
+  });
+  const [customName, setCustomName] = useState(() => {
+    const reminder = parseMeeting(seed).reminder;
+    return reminder?.sound === "custom" ? reminder.name : "";
+  });
+  const [phone, setPhone] = useState(false);
   const docRef = useRef(doc);
   docRef.current = doc;
+
+  useEffect(() => {
+    setPhone(inPhoneApp());
+  }, []);
 
   function commit(next: typeof doc) {
     docRef.current = next;
     setDoc(next);
     onChange(serializeMeeting(next));
   }
+
+  async function setReminder() {
+    const at = stampFromFields(date, time);
+    if (at == null || at <= Date.now()) {
+      setBanner("That time has already passed.");
+      return;
+    }
+    if (sound === "custom" && !customUri) {
+      setBanner("Choose a sound first.");
+      return;
+    }
+    const allowed = await enableReminders();
+    primeAlarmAudio();
+    commit({
+      ...docRef.current,
+      reminder: {
+        at,
+        sound,
+        uri: sound === "custom" ? customUri : "",
+        name: sound === "custom" ? customName : soundLabel(sound),
+      },
+    });
+    if (!allowed) setBanner("Reminder saved. Allow notifications to hear it when Fieldbook is in the background.");
+  }
+
+  async function chooseSound() {
+    const picked = await pickReminderSound(customUri);
+    if (!picked) return;
+    setSound("custom");
+    setCustomUri(picked.uri);
+    setCustomName(picked.name);
+  }
+
+  const saved = doc.reminder;
 
   return (
     <div className="mt-5">
@@ -315,6 +378,66 @@ export function MeetingMode({ seed, onChange }: { seed: string; onChange: (next:
           onChange={(event) => commit({ ...docRef.current, when: event.target.value })}
         />
       </label>
+      <section className="mt-8">
+        <h2 className={quiet}>Reminder</h2>
+        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_9.5rem]">
+          <input
+            type="date"
+            className="h-12 min-w-0 rounded-lg bg-sunken px-3 text-base text-ink outline-none"
+            aria-label="Reminder date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+          />
+          <input
+            type="time"
+            className="h-12 min-w-0 rounded-lg bg-sunken px-3 text-base text-ink outline-none"
+            aria-label="Reminder time"
+            value={time}
+            onChange={(event) => setTime(event.target.value)}
+          />
+        </div>
+        <div className="mt-2 grid grid-cols-[minmax(0,1fr)_auto] gap-2">
+          <select
+            className="h-12 min-w-0 rounded-lg bg-sunken px-3 text-base text-ink outline-none"
+            aria-label="Reminder sound"
+            value={sound}
+            onChange={(event) => setSound(event.target.value as ReminderSound)}
+          >
+            <option value="soothe">Soothing</option>
+            <option value="garden">Garden</option>
+            {phone || sound === "system" ? <option value="system">Phone sound</option> : null}
+            {customName || sound === "custom" ? <option value="custom">{customName || "Chosen sound"}</option> : null}
+          </select>
+          <button type="button" className="h-12 rounded-lg bg-card px-4 text-sm font-semibold text-ink" onClick={() => void previewReminder(sound, customUri)}>
+            Play
+          </button>
+        </div>
+        {phone ? (
+          <button type="button" className="mt-2 h-12 w-full rounded-lg bg-card text-sm font-semibold text-ink" onClick={() => void chooseSound()}>
+            Choose a sound
+          </button>
+        ) : null}
+        {saved ? (
+          <p className="mt-3 flex items-center justify-between gap-3 text-sm text-muted">
+            <span className="min-w-0">
+              Rings {reminderWhenLabel(saved.at)} · {soundLabel(saved.sound, saved.name)}
+            </span>
+            <button type="button" className="min-h-11 shrink-0 px-2 font-medium text-ink" onClick={() => commit({ ...docRef.current, reminder: null })}>
+              Clear
+            </button>
+          </p>
+        ) : (
+          <p className="mt-3 text-sm text-muted">Soothing and Garden are built in. On the phone you can also pick a sound you already have.</p>
+        )}
+        <button
+          type="button"
+          className={`mt-3 h-12 w-full rounded-lg text-sm font-semibold ${date && time ? "bg-accent text-accent-fg" : "bg-card text-muted"}`}
+          disabled={!date || !time}
+          onClick={() => void setReminder()}
+        >
+          {saved ? "Update reminder" : "Set reminder"}
+        </button>
+      </section>
       <section className="mt-8">
         <h2 className={quiet}>Decisions</h2>
         <ul className="mt-1">
